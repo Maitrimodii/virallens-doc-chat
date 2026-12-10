@@ -165,7 +165,8 @@ function dropRunningHeadersAndFooters(lines: Line[], pageCount: number): Line[] 
     if (!inMargin(l)) return true;
     const key = normaliseBoilerplate(l.text);
     if (PAGE_NUMBER.test(key)) return false;
-    return !(pageCount >= 3 && (pagesPerText.get(key)?.size ?? 0) >= pageCount * 0.5);
+    const repeatedOn = pagesPerText.get(key)?.size ?? 0;
+    return !(repeatedOn >= 2 && repeatedOn >= pageCount * 0.5);
   });
 }
 

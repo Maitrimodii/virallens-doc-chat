@@ -113,6 +113,25 @@ describe('parsePdf', () => {
     expect(second?.page).toBe(2);
   });
 
+  it('drops a running header even in a two-page document', async () => {
+    const pdf = await makeReportPdf(
+      [
+        { kind: 'paragraph', text: 'First page body.' },
+        { kind: 'pageBreak' },
+        { kind: 'paragraph', text: 'Second page body.' },
+      ],
+      { header: 'ACME Ltd - Internal' },
+    );
+    expect(texts((await parsePdf(new Uint8Array(pdf))).blocks)).not.toContain('ACME');
+  });
+
+  it('keeps margin text that appears on only one page', async () => {
+    const pdf = await makeReportPdf([{ kind: 'paragraph', text: 'Only page.' }], {
+      header: 'Draft for review',
+    });
+    expect(texts((await parsePdf(new Uint8Array(pdf))).blocks)).toContain('Draft for review');
+  });
+
   it('rejects a scanned (image-only) PDF with a clear message', async () => {
     await expect(parsePdf(new Uint8Array(await makeScannedPdf()))).rejects.toThrow(/scanned/i);
   });

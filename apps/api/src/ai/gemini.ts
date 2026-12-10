@@ -14,6 +14,8 @@ import {
 export interface GeminiOptions {
   apiKey: string;
   chatModel: string;
+  /** Used when the primary model is overloaded, rate-limited or unavailable (common on the free tier). */
+  fallbackChatModel?: string;
   embedModel: string;
   dimensions: number;
   embedTokensPerMinute: number;
@@ -111,21 +113,53 @@ export class GeminiChatModel implements ChatModel {
   }
 
   async generateJson(req: JsonRequest): Promise<unknown> {
-    const res = await withRetry('generation', this.opts.maxRetries ?? 3, () =>
+    const models = [this.opts.chatModel, this.opts.fallbackChatModel].filter(
+      (m, i, all): m is string => Boolean(m) && all.indexOf(m) === i,
+    );
+    let lastError: unknown;
+    for (const [i, model] of models.entries()) {
+      const isLast = i === models.length - 1;
+      try {
+        // Try the primary briefly; the fallback gets the full retry budget.
+        return await this.generateJsonWith(model, req, isLast ? (this.opts.maxRetries ?? 3) : 1);
+      } catch (err) {
+        lastError = err;
+        if (!isLast)
+          logger.warn(
+            { model, err: (err as Error).message },
+            'falling back to the next Gemini model',
+          );
+      }
+    }
+    throw lastError;
+  }
+
+  private async generateJsonWith(
+    model: string,
+    req: JsonRequest,
+    maxRetries: number,
+  ): Promise<unknown> {
+    const res = await withRetry('generation', maxRetries, () =>
       this.ai.models.generateContent({
-        model: this.opts.chatModel,
+        model,
         contents: req.prompt,
         config: {
           systemInstruction: req.system,
           responseMimeType: 'application/json',
           responseJsonSchema: req.schema,
-          maxOutputTokens: req.maxOutputTokens ?? 1024,
+          // Thinking models spend output tokens on reasoning before answering, so leave headroom.
+          maxOutputTokens: (req.maxOutputTokens ?? 1024) + 2048,
           temperature: 0.2,
         },
       }),
     );
+    const text = res.text;
+    if (!text) {
+      const finish = res.candidates?.[0]?.finishReason;
+      throw new TransientAiError(`Gemini returned no text (finishReason=${finish ?? 'unknown'})`);
+    }
     try {
-      return JSON.parse(res.text ?? '');
+      return JSON.parse(text);
     } catch {
       throw new TransientAiError('Gemini returned malformed JSON');
     }

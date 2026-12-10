@@ -21,6 +21,7 @@ export function createAi(env: Env): { embedder: Embedder; chat: ChatModel } {
   const opts = {
     apiKey: env.GEMINI_API_KEY,
     chatModel: env.GEMINI_CHAT_MODEL,
+    fallbackChatModel: env.GEMINI_FALLBACK_CHAT_MODEL,
     embedModel: env.GEMINI_EMBED_MODEL,
     dimensions: env.EMBED_DIM,
     embedTokensPerMinute: env.EMBED_TOKENS_PER_MINUTE,

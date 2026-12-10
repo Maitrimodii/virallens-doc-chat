@@ -15,7 +15,8 @@ const envSchema = z.object({
   AUTH_ACCOUNT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
 
   GEMINI_API_KEY: z.string().default(''),
-  GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_CHAT_MODEL: z.string().default('gemini-3.6-flash'),
+  GEMINI_FALLBACK_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
   EMBED_DIM: z.coerce.number().int().positive().default(768),
   /** Gemini free tier limits embedding tokens per minute; the embedder throttles itself to this. */

@@ -33,3 +33,16 @@
 - **What the AI did:** the proxy's list of headers to strip left out `Expect` (and a few other hop-by-hop headers).
 - **How it was caught:** another end-to-end run through Docker. A 1 MB upload worked, but 5 MB and above returned 502. Making the proxy log `err.cause.code` showed `UND_ERR_NOT_SUPPORTED`. curl sends `Expect: 100-continue` for bodies over 1 MB, and Node's `fetch` (undici) refuses to send that header.
 - **Fix:** strip all standard hop-by-hop headers, `expect` included. A 20 MB upload now round-trips byte for byte, and 52.5 MB gets a clean 413.
+
+### 4. Defaulted to a retired Gemini model, and lost answers to "thinking" tokens (Milestone 4)
+
+- **What the AI did:** it set `GEMINI_CHAT_MODEL=gemini-2.5-flash` from its training knowledge, and capped JSON replies at a tight `maxOutputTokens`.
+- **How it was caught:** the first smoke test with a real key. Embeddings worked, but generation returned 404. Listing the models available to the key showed newer Flash models. Probing each one turned up two more problems:
+  - `gemini-3.6-flash` returned an empty reply. Its usage metadata showed about 180 "thought" tokens spent before the answer, so the output limit was used up by reasoning.
+  - Two newer models returned 503 (overloaded on the free tier).
+- **Fix:**
+  - Defaults are now `gemini-3.6-flash`, with an automatic fallback to `gemini-3.5-flash-lite` when the main model is overloaded or unavailable.
+  - Output limits get 2,048 tokens of headroom for thinking.
+  - An empty reply is raised as an error instead of being treated as "no content".
+  - The end-to-end run also showed running headers surviving in 2-page PDFs; fixed, with a test.
+- **Lesson:** model names and behaviour change faster than training data. Check against the live API before building on them.
