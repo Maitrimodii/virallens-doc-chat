@@ -11,6 +11,20 @@ const nextConfig: NextConfig = {
   // The shared workspace package ships TypeScript source.
   transpilePackages: ['@virallens/shared'],
   poweredByHeader: false,
+  // Page responses only: /api/* passes through the API's own headers (helmet, and the
+  // sandboxing CSP on user files), which must not be overridden here.
+  headers: async () => [
+    {
+      source: '/((?!api/).*)',
+      headers: [
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'same-origin' },
+        { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+      ],
+    },
+  ],
   turbopack: {
     root: path.join(__dirname, '../../'),
     rules: {
