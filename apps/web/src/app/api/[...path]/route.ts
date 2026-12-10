@@ -9,11 +9,21 @@
  * streams pass through without buffering.
  */
 
+/**
+ * Headers that apply to a single connection and must not be forwarded.
+ * `expect` matters in practice: clients such as curl send `Expect: 100-continue` for
+ * large uploads, and Node's fetch (undici) rejects any request carrying it.
+ */
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
+  'proxy-connection',
+  'proxy-authorization',
+  'te',
+  'trailer',
   'transfer-encoding',
   'upgrade',
+  'expect',
   'host',
   'content-length',
 ]);
@@ -75,7 +85,13 @@ async function forward(req: Request, { params }: { params: Promise<{ path: strin
       // Required by Node's fetch when streaming a request body.
       ...(hasBody ? { duplex: 'half' } : {}),
     } as RequestInit);
-  } catch {
+  } catch (err) {
+    const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+    console.error(
+      'API proxy request failed:',
+      (err as Error).message,
+      cause?.code ?? cause?.message ?? '',
+    );
     return Response.json({ error: 'The API is unreachable. Is it running?' }, { status: 502 });
   }
 

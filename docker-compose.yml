@@ -5,6 +5,7 @@ name: doc-chat
 services:
   db:
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: doc_chat
       POSTGRES_PASSWORD: doc_chat
@@ -20,6 +21,7 @@ services:
       retries: 20
 
   api:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -52,6 +54,7 @@ services:
       retries: 20
 
   web:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: apps/web/Dockerfile

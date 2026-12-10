@@ -27,3 +27,9 @@
 - **How it was caught:** all 25 unit tests passed, because supertest sets the headers directly. The bug only showed up in an end-to-end `curl` run through `docker compose`. The API logs showed `"x-forwarded-host":"0.0.0.0:3000"`.
 - **Fix:** forward the incoming `Host` header instead. The same end-to-end run also showed that Next.js keeps a client-supplied `X-Forwarded-For` (it only fills the header when it's missing), so IPs could be faked to dodge rate limits. The proxy now picks the client IP by trusted hop count (`TRUSTED_PROXY_HOPS`), and sign-in has a second limiter keyed on the account's email.
 - **Lesson:** run every milestone end-to-end through the real proxy, not only through supertest.
+
+### 3. Proxy forwarded `Expect: 100-continue`, breaking uploads over 1 MB (Milestone 3)
+
+- **What the AI did:** the proxy's list of headers to strip left out `Expect` (and a few other hop-by-hop headers).
+- **How it was caught:** another end-to-end run through Docker. A 1 MB upload worked, but 5 MB and above returned 502. Making the proxy log `err.cause.code` showed `UND_ERR_NOT_SUPPORTED`. curl sends `Expect: 100-continue` for bodies over 1 MB, and Node's `fetch` (undici) refuses to send that header.
+- **Fix:** strip all standard hop-by-hop headers, `expect` included. A 20 MB upload now round-trips byte for byte, and 52.5 MB gets a clean 413.
