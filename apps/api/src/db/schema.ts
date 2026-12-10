@@ -1,0 +1,196 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  customType,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  vector,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core';
+
+/**
+ * Schema notes
+ * - Every table holding user data has a `user_id` column with ON DELETE CASCADE,
+ *   so isolation filters and account deletion never need multi-hop joins.
+ * - Deleting a document cascades to versions → chunks. Stored files are removed by
+ *   the app in the same request.
+ * - Old versions are kept. Retrieval excludes them by joining on
+ *   documents.current_version_id (see retrieval/retrieve.ts).
+ */
+
+const EMBED_DIM = 768;
+
+const citext = customType<{ data: string }>({ dataType: () => 'citext' });
+const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
+
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+};
+
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: citext('email').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  ...timestamps,
+});
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    /** sha256(token), never the raw token: a DB leak doesn't hand out live sessions. */
+    id: text('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (t) => [index('sessions_user_idx').on(t.userId)],
+);
+
+export const versionStatus = pgEnum('version_status', [
+  'queued',
+  'parsing',
+  'embedding',
+  'ready',
+  'failed',
+]);
+
+export const documents = pgTable(
+  'documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    /** The only version retrieval may read. Null until the first version is ready. */
+    currentVersionId: uuid('current_version_id').references(
+      (): AnyPgColumn => documentVersions.id,
+      { onDelete: 'set null' },
+    ),
+    ...timestamps,
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('documents_user_idx').on(t.userId)],
+);
+
+export const documentVersions = pgTable(
+  'document_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    versionNo: integer('version_no').notNull(),
+    filename: text('filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    storageKey: text('storage_key').notNull(),
+    status: versionStatus('status').notNull().default('queued'),
+    error: text('error'),
+    pageCount: integer('page_count'),
+    summary: text('summary'),
+    suggestedQuestions: jsonb('suggested_questions').$type<string[]>(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('document_versions_doc_version_uq').on(t.documentId, t.versionNo),
+    index('document_versions_user_idx').on(t.userId),
+  ],
+);
+
+export const chunkKind = pgEnum('chunk_kind', ['text', 'table']);
+
+export const chunks = pgTable(
+  'chunks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => documentVersions.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    ord: integer('ord').notNull(),
+    content: text('content').notNull(),
+    kind: chunkKind('kind').notNull().default('text'),
+    pageStart: integer('page_start'),
+    pageEnd: integer('page_end'),
+    sectionPath: text('section_path'),
+    tokenCount: integer('token_count').notNull(),
+    tsv: tsvector('tsv')
+      .notNull()
+      .generatedAlwaysAs(sql`to_tsvector('english', coalesce(section_path, '') || ' ' || content)`),
+    embedding: vector('embedding', { dimensions: EMBED_DIM }),
+  },
+  (t) => [
+    index('chunks_user_version_idx').on(t.userId, t.versionId),
+    index('chunks_tsv_idx').using('gin', t.tsv),
+    index('chunks_embedding_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
+  ],
+);
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull().default('New chat'),
+    /** Null = search all of the user's documents. */
+    documentScope: uuid('document_scope').array(),
+    ...timestamps,
+  },
+  (t) => [index('conversations_user_idx').on(t.userId)],
+);
+
+export interface Citation {
+  n: number;
+  chunkId: string | null;
+  documentId: string;
+  versionId: string;
+  versionNo: number;
+  title: string;
+  page: number | null;
+  section: string | null;
+  /** Set to null when the source document is deleted. */
+  snippet: string | null;
+  deleted?: boolean;
+}
+
+export const messageRole = pgEnum('message_role', ['user', 'assistant']);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: messageRole('role').notNull(),
+    content: text('content').notNull(),
+    citations: jsonb('citations').$type<Citation[]>().notNull().default([]),
+    abstained: boolean('abstained').notNull().default(false),
+    ...timestamps,
+  },
+  (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
+);
