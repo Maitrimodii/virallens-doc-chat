@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type pg from 'pg';
 import type { Database } from './db/client.js';
+import type { Storage } from './storage/index.js';
 import { createApp } from './app.js';
 
 function appWithPool(ok: boolean) {
@@ -11,7 +12,9 @@ function appWithPool(ok: boolean) {
   return createApp({
     pool,
     db: {} as Database,
-    config: { cookieSecure: false, authRateLimit: 10, accountRateLimit: 10 },
+    storage: {} as Storage,
+    queue: { enqueue: async () => undefined },
+    config: { cookieSecure: false, authRateLimit: 10, accountRateLimit: 10, maxUploadBytes: 1024 },
   });
 }
 

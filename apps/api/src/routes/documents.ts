@@ -1,0 +1,117 @@
+import { mkdirSync } from 'node:fs';
+import { unlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Router, type Request } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import { MAX_TITLE_LENGTH } from '@virallens/shared';
+import { currentUser, requireAuth } from '../auth/middleware.js';
+import { HttpError, notFound } from '../http/errors.js';
+import { findVersion, getDocument, listDocuments } from '../repos/documents.js';
+import {
+  addVersion,
+  createDocument,
+  removeDocument,
+  type DocumentServiceDeps,
+} from '../documents/service.js';
+
+const uuid = z.uuid();
+/** Any malformed id is simply "not found": same answer as someone else's id. */
+function idParam(req: Request, name: string): string {
+  const parsed = uuid.safeParse(req.params[name]);
+  if (!parsed.success) throw notFound();
+  return parsed.data;
+}
+
+const uploadFields = z.object({ title: z.string().max(MAX_TITLE_LENGTH).optional() });
+
+export function documentsRouter(
+  deps: DocumentServiceDeps,
+  opts: { maxUploadBytes: number },
+): Router {
+  const router = Router();
+  const auth = requireAuth(deps.db);
+
+  const tmpDir = path.join(os.tmpdir(), 'doc-chat-uploads');
+  mkdirSync(tmpDir, { recursive: true });
+  const upload = multer({
+    dest: tmpDir,
+    limits: { fileSize: opts.maxUploadBytes, files: 1, fields: 5, fieldSize: 10_000 },
+    defParamCharset: 'utf8',
+  }).single('file');
+
+  /** Runs the handler with the uploaded temp file, and always deletes the temp file. */
+  async function withUpload<T>(
+    req: Request,
+    handler: (file: Express.Multer.File) => Promise<T>,
+  ): Promise<T> {
+    const file = req.file;
+    if (!file) throw new HttpError(400, 'Attach a file in the "file" field.');
+    try {
+      return await handler(file);
+    } finally {
+      await unlink(file.path).catch(() => undefined);
+    }
+  }
+
+  router.get('/documents', auth, async (req, res) => {
+    res.json({ documents: await listDocuments(deps.db, currentUser(req).id) });
+  });
+
+  router.post('/documents', auth, upload, async (req, res) => {
+    const { title } = uploadFields.parse(req.body ?? {});
+    const doc = await withUpload(req, (file) =>
+      createDocument(deps, currentUser(req).id, file, title),
+    );
+    res.status(202).json({ document: doc });
+  });
+
+  router.get('/documents/:id', auth, async (req, res) => {
+    const doc = await getDocument(deps.db, currentUser(req).id, idParam(req, 'id'));
+    if (!doc) throw notFound('Document not found');
+    res.json({ document: doc });
+  });
+
+  router.post('/documents/:id/versions', auth, upload, async (req, res) => {
+    const documentId = idParam(req, 'id');
+    const doc = await withUpload(req, (file) =>
+      addVersion(deps, currentUser(req).id, documentId, file),
+    );
+    res.status(202).json({ document: doc });
+  });
+
+  router.delete('/documents/:id', auth, async (req, res) => {
+    await removeDocument(deps, currentUser(req).id, idParam(req, 'id'));
+    res.status(204).end();
+  });
+
+  router.get('/versions/:id/file', auth, async (req, res) => {
+    const version = await findVersion(deps.db, currentUser(req).id, idParam(req, 'id'));
+    if (!version) throw notFound('File not found');
+    const stream = await deps.storage.get(version.storageKey).catch(() => {
+      throw notFound('File not found');
+    });
+    const isPdf = version.mimeType === 'application/pdf';
+    const isText = version.mimeType.startsWith('text/');
+    res.setHeader('Content-Type', isText ? 'text/plain; charset=utf-8' : version.mimeType);
+    res.setHeader('Content-Length', String(version.sizeBytes));
+    res.setHeader(
+      'Content-Disposition',
+      `${isPdf || isText ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(version.filename)}`,
+    );
+    // User files are untrusted: never let them run script in our origin, never cache them in shared caches.
+    res.setHeader(
+      'Content-Security-Policy',
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    stream.on('error', (err) => {
+      req.log.error({ err }, 'file stream failed');
+      res.destroy(err);
+    });
+    stream.pipe(res);
+  });
+
+  return router;
+}

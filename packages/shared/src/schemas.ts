@@ -21,3 +21,5 @@ export const healthSchema = z.object({
   db: z.enum(['up', 'down']),
 });
 export type Health = z.infer<typeof healthSchema>;
+
+export const MAX_TITLE_LENGTH = 200;

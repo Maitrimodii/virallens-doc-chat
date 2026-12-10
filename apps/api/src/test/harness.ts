@@ -1,38 +1,62 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeEach } from 'vitest';
 import { createApp, type AppDeps } from '../app.js';
 import { createDb, type Database } from '../db/client.js';
+import { LocalDiskStorage } from '../storage/local.js';
 import { testDatabaseUrl } from './db-url.js';
 
 export interface TestContext {
   pool: pg.Pool;
   db: Database;
   app: ReturnType<typeof createApp>;
+  /** Root of this test file's private file storage. */
+  storageDir: string;
+  /** Version ids handed to the ingestion queue, in order. Cleared before each test. */
+  enqueued: string[];
 }
 
+export const TEST_MAX_UPLOAD_BYTES = 64 * 1024;
+
 /**
- * Call at the top of a test file. Gives a real app wired to the test database,
- * with every table emptied before each test.
+ * Call at the top of a test file (or describe block). Gives a real app wired to the
+ * test database and a temp storage dir, with all tables emptied before each test.
  */
 export function useTestApp(config: Partial<AppDeps['config']> = {}): TestContext {
   const pool = new pg.Pool({ connectionString: testDatabaseUrl(), max: 5 });
   const db = createDb(pool);
+  const storageDir = mkdtempSync(path.join(os.tmpdir(), 'doc-chat-test-storage-'));
+  const enqueued: string[] = [];
   const app = createApp({
     pool,
     db,
-    config: { cookieSecure: false, authRateLimit: 1000, accountRateLimit: 1000, ...config },
+    storage: new LocalDiskStorage(storageDir),
+    queue: { enqueue: async (id) => void enqueued.push(id) },
+    config: {
+      cookieSecure: false,
+      authRateLimit: 1000,
+      accountRateLimit: 1000,
+      maxUploadBytes: TEST_MAX_UPLOAD_BYTES,
+      ...config,
+    },
   });
 
   beforeEach(async () => {
     // users cascades to everything user-owned.
     await pool.query('TRUNCATE users CASCADE');
+    rmSync(storageDir, { recursive: true, force: true });
+    mkdirSync(storageDir, { recursive: true });
+    enqueued.length = 0;
   });
   afterAll(async () => {
     await pool.end();
+    rmSync(storageDir, { recursive: true, force: true });
   });
 
-  return { pool, db, app };
+  return { pool, db, app, storageDir, enqueued };
 }
 
 /** Signs up a fresh user and returns a cookie-carrying agent plus the user record. */

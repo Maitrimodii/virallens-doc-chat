@@ -26,6 +26,17 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     res.status(err.status).json({ error: err.message });
     return;
   }
+  if (err?.name === 'MulterError') {
+    const tooLarge = err.code === 'LIMIT_FILE_SIZE';
+    res.status(tooLarge ? 413 : 400).json({
+      error: tooLarge ? 'The file is too large.' : 'Upload exactly one file in the "file" field.',
+    });
+    return;
+  }
+  if (err?.name === 'ZodError') {
+    res.status(400).json({ error: 'Invalid request' });
+    return;
+  }
   // body-parser errors (malformed JSON, too large) carry a status and are client errors.
   const status = typeof err?.status === 'number' ? err.status : 500;
   if (status >= 400 && status < 500) {
