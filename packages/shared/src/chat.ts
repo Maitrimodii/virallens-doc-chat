@@ -6,6 +6,13 @@ export const MAX_QUESTION_LENGTH = 2000;
 export const MAX_SCOPE_DOCUMENTS = 50;
 export const MAX_CONVERSATION_TITLE_LENGTH = 120;
 
+/**
+ * Replaces an answer whose source document was deleted: the answer was derived from that
+ * document, so it goes too (reason "source_deleted"). The user's own question is kept.
+ */
+export const SOURCE_DELETED_ANSWER =
+  'This answer was removed because a document it was based on has been deleted.';
+
 /** Null (or omitted) = search all of the user's documents. */
 const documentScope = z
   .array(z.uuid())
@@ -62,6 +69,7 @@ export interface ChatMessage {
   /**
    * Assistant messages only. Abstained: no_documents | no_relevant_sources | not_in_sources | scope_empty.
    * Failed: temporary | configuration | blocked | unverifiable.
+   * Any outcome: source_deleted, when a cited document was deleted and the answer redacted.
    */
   reason: string | null;
   /** True when a failed answer may succeed if the question is asked again. */

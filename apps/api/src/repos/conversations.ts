@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { SOURCE_DELETED_ANSWER } from '@virallens/shared';
 import type {
   ChatMessage,
   CitationInfo,
@@ -190,7 +191,7 @@ export async function recentHistory(
       and(
         eq(messages.conversationId, conversationId),
         eq(messages.userId, userId),
-        sql`(${messages.role} = 'user' OR ${messages.outcome} = 'answered')`,
+        sql`(${messages.role} = 'user' OR (${messages.outcome} = 'answered' AND ${messages.reason} IS NULL))`,
       ),
     )
     .orderBy(desc(messages.createdAt), desc(messages.role))
@@ -210,8 +211,8 @@ export interface AssistantReply {
  * it after the first question. Null if the conversation was deleted meanwhile.
  *
  * Cited documents are locked FOR SHARE, so this can't interleave with a document delete:
- * either the delete commits first (we see the document gone and drop the snippet here),
- * or it waits for us and then scrubs the row we just wrote.
+ * either the delete commits first (we see the document gone and drop the answer here),
+ * or it waits for us and then redacts the row we just wrote.
  */
 export async function appendExchange(
   db: Database,
@@ -241,9 +242,12 @@ export async function appendExchange(
           .for('share')
       : [];
     const current = new Map(live.map((d) => [d.id, d.current]));
-    const citations = reply.citations.map((c) =>
-      current.has(c.documentId) ? c : { ...c, snippet: null, chunkId: null, deleted: true },
-    );
+    // A cited document was deleted while this answer was being generated: drop the answer,
+    // exactly as the delete would have if it had committed a moment later.
+    const sourceGone = reply.citations.some((c) => !current.has(c.documentId));
+    const stored: AssistantReply = sourceGone
+      ? { ...reply, content: SOURCE_DELETED_ANSWER, reason: 'source_deleted', citations: [] }
+      : reply;
 
     const now = new Date();
     const [userRow] = await tx
@@ -256,10 +260,10 @@ export async function appendExchange(
         conversationId,
         userId,
         role: 'assistant',
-        content: reply.content,
-        outcome: reply.outcome,
-        reason: reply.reason,
-        citations,
+        content: stored.content,
+        outcome: stored.outcome,
+        reason: stored.reason,
+        citations: stored.citations,
         // Same timestamp as the question; ordering ties are broken by role ('user' < 'assistant').
         createdAt: now,
       })

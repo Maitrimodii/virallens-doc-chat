@@ -36,6 +36,13 @@ export function AssistantMessage({
   onRetry?: () => void;
   retrying?: boolean;
 }) {
+  if (message.reason === 'source_deleted') {
+    return (
+      <p className="rounded-xl border border-dashed border-zinc-300 px-4 py-3 text-sm text-zinc-500 dark:border-zinc-700">
+        {message.content}
+      </p>
+    );
+  }
   if (message.outcome === 'abstained') {
     return (
       <Notice tone="amber" title="Not found in your documents">

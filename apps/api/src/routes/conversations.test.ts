@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage, SendMessageResponse } from '@virallens/shared';
+import {
+  SOURCE_DELETED_ANSWER,
+  type ChatMessage,
+  type SendMessageResponse,
+} from '@virallens/shared';
 import { FakeChatModel } from '../ai/fake.js';
 import { GenerationError } from '../ai/types.js';
 import { IngestWorker } from '../ingest/worker.js';
@@ -289,6 +293,27 @@ describe('follow-up questions', () => {
     expect(condense.prompt).not.toContain('temporarily unavailable');
   });
 
+  it('leaves answers redacted by a document delete out of the rewrite history', async () => {
+    const { agent } = await signUp(ctx.app, 'a@example.com');
+    const leaseId = await upload(agent, LEASE, 'lease.md');
+    await upload(agent, '# Bread\n\nKnead the dough for ten minutes.', 'bread.md');
+    await ingestAll();
+    const id = await newChat(agent);
+    ctx.llm.respondWith(answer('The monthly rent is $1,200 [1].'));
+    await ask(agent, id, 'What is the monthly rent?');
+    await agent.delete(`/documents/${leaseId}`).expect(204);
+
+    ctx.llm.respondWith(
+      { question: 'How long should bread dough be kneaded?' },
+      answer('Ten minutes [1].'),
+    );
+    await ask(agent, id, 'How long do I knead the dough?');
+    const condense = ctx.llm.requests.find((r) => r.purpose === 'condense')!;
+    expect(condense.prompt).toContain('What is the monthly rent?');
+    expect(condense.prompt).not.toContain('$1,200');
+    expect(condense.prompt).not.toContain(SOURCE_DELETED_ANSWER);
+  });
+
   it('reports a failed rewrite as a temporary error without answering', async () => {
     const { agent } = await signUp(ctx.app, 'a@example.com');
     await upload(agent, LEASE, 'lease.md');
@@ -350,7 +375,7 @@ describe('versions and deletion in chat history', () => {
     expect(res.assistantMessage.citations[0]).toMatchObject({ versionNo: 2, superseded: false });
   });
 
-  it('scrubs snippets of a deleted document and handles an emptied scope', async () => {
+  it('redacts answers from a deleted document and handles an emptied scope', async () => {
     const { agent } = await signUp(ctx.app, 'a@example.com');
     const docId = await upload(agent, LEASE, 'lease.md');
     await ingestAll();
@@ -362,18 +387,24 @@ describe('versions and deletion in chat history', () => {
 
     const detail = (await agent.get(`/conversations/${id}`).expect(200)).body.conversation;
     expect(detail.documentIds).toEqual([]);
-    expect(detail.messages[1].citations[0]).toMatchObject({ deleted: true, snippet: null });
+    expect(detail.messages[0].content).toBe('What is the monthly rent?');
+    expect(detail.messages[1]).toMatchObject({
+      content: SOURCE_DELETED_ANSWER,
+      reason: 'source_deleted',
+      citations: [],
+    });
     const raw = await ctx.pool.query(
-      `SELECT citations::text AS c FROM messages WHERE role = 'assistant'`,
+      `SELECT content || citations::text AS c FROM messages WHERE role = 'assistant'`,
     );
     expect(raw.rows[0].c).not.toContain('$1,200');
+    expect(raw.rows[0].c).not.toContain('lease');
 
     const res = await ask(agent, id, 'What is the monthly rent?');
     expect(res.assistantMessage).toMatchObject({ outcome: 'abstained', reason: 'scope_empty' });
     expect(ctx.llm.requests).toHaveLength(1);
   });
 
-  it('drops the snippet if the document is deleted while the answer is being generated', async () => {
+  it('drops the answer if the document is deleted while the answer is being generated', async () => {
     const { agent } = await signUp(ctx.app, 'a@example.com');
     const docId = await upload(agent, LEASE, 'lease.md');
     await ingestAll();
@@ -387,12 +418,16 @@ describe('versions and deletion in chat history', () => {
     try {
       ctx.llm.respondWith(answer('The monthly rent is $1,200 [1].'));
       const res = await ask(agent, id, 'What is the monthly rent?');
-      expect(res.assistantMessage.citations[0]).toMatchObject({ deleted: true, snippet: null });
+      expect(res.assistantMessage).toMatchObject({
+        content: SOURCE_DELETED_ANSWER,
+        reason: 'source_deleted',
+        citations: [],
+      });
     } finally {
       ctx.llm.generateJson = original;
     }
     const raw = await ctx.pool.query(
-      `SELECT citations::text AS c FROM messages WHERE role = 'assistant'`,
+      `SELECT content || citations::text AS c FROM messages WHERE role = 'assistant'`,
     );
     expect(raw.rows[0].c).not.toContain('$1,200');
   });

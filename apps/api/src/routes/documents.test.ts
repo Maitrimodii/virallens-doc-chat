@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { chunks, conversations, documentVersions, documents, messages } from '../db/schema.js';
+import { SOURCE_DELETED_ANSWER } from '@virallens/shared';
 import { makeDocx, makePdf } from '../test/fixtures.js';
 import { TEST_MAX_UPLOAD_BYTES, signUp, useTestApp } from '../test/harness.js';
 
@@ -218,6 +219,13 @@ describe('deleting documents', () => {
       content: 'answer [1][2]',
       citations: [cite(doc.id, 'secret clause', 1), cite(keep.id, 'kept snippet', 2)],
     });
+    await ctx.db.insert(messages).values({
+      conversationId: conv!.id,
+      userId: user.id,
+      role: 'assistant',
+      content: 'unrelated answer [1]',
+      citations: [cite(keep.id, 'kept snippet', 1)],
+    });
     expect(storedFiles()).toHaveLength(3);
 
     await agent.delete(`/documents/${doc.id}`).expect(204);
@@ -229,10 +237,15 @@ describe('deleting documents', () => {
     expect(await ctx.db.select().from(chunks)).toHaveLength(0);
     expect(storedFiles()).toEqual([`users/${user.id}/${keep.id}/${keep.latestVersion.id}.pdf`]);
 
-    const [msg] = await ctx.db.select().from(messages);
-    expect(msg!.citations[0]).toMatchObject({ n: 1, snippet: null, chunkId: null, deleted: true });
-    expect(msg!.citations[1]).toMatchObject({ n: 2, snippet: 'kept snippet' });
-    expect(JSON.stringify(msg!.citations)).not.toContain('secret clause');
+    // The answer was derived from the deleted document, so it goes too.
+    const [msg, other] = await ctx.db.select().from(messages).orderBy(messages.content);
+    expect(other).toMatchObject({ content: 'unrelated answer [1]', reason: null });
+    expect(other!.citations[0]).toMatchObject({ snippet: 'kept snippet' });
+    expect(msg).toMatchObject({
+      content: SOURCE_DELETED_ANSWER,
+      reason: 'source_deleted',
+      citations: [],
+    });
 
     const [c] = await ctx.db.select().from(conversations);
     expect(c!.documentScope).toEqual([keep.id]);

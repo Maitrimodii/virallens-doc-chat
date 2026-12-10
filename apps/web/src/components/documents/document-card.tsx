@@ -235,8 +235,7 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
         <p>
           This permanently deletes{' '}
           {doc.versionCount > 1 ? `all ${doc.versionCount} versions` : 'the file'}, everything
-          extracted from it, and the quoted passages in past answers that cited it. This can&apos;t
-          be undone.
+          extracted from it, and any past chat answers based on it. This can&apos;t be undone.
         </p>
       </ConfirmDialog>
     </li>

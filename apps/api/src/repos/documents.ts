@@ -1,4 +1,5 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { SOURCE_DELETED_ANSWER } from '@virallens/shared';
 import type {
   DocumentDetail,
   DocumentFormat,
@@ -209,16 +210,10 @@ export async function deleteDocument(
       .from(documentVersions)
       .where(and(eq(documentVersions.documentId, documentId), eq(documentVersions.userId, userId)));
 
+    // Answers derived from this document go with it: text, citations, snippets and titles.
     await tx.execute(sql`
       UPDATE messages
-      SET citations = (
-        SELECT coalesce(jsonb_agg(
-          CASE WHEN elem->>'documentId' = ${documentId}
-            THEN elem || '{"snippet": null, "chunkId": null, "deleted": true}'::jsonb
-            ELSE elem END
-          ORDER BY ord), '[]'::jsonb)
-        FROM jsonb_array_elements(citations) WITH ORDINALITY AS t(elem, ord)
-      )
+      SET content = ${SOURCE_DELETED_ANSWER}, citations = '[]'::jsonb, reason = 'source_deleted'
       WHERE user_id = ${userId}
         AND citations @> ${JSON.stringify([{ documentId }])}::jsonb
     `);
