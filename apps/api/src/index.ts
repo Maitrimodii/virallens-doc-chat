@@ -5,7 +5,8 @@ import { runMigrations } from './db/migrate.js';
 import { deleteExpiredSessions } from './auth/sessions.js';
 import { createApp } from './app.js';
 import { createStorage } from './storage/index.js';
-import type { IngestQueue } from './ingest/queue.js';
+import { IngestWorker } from './ingest/worker.js';
+import { createAi } from './ai/index.js';
 import { logger } from './logger.js';
 
 const env = loadEnv();
@@ -16,11 +17,14 @@ await runMigrations(db);
 logger.info('database migrations applied');
 
 const storage = createStorage(env);
-// Placeholder until the ingestion worker lands: uploads stay "queued".
-const queue: IngestQueue = {
-  enqueue: async (versionId) =>
-    logger.info({ versionId }, 'ingestion queued (worker not implemented yet)'),
-};
+const { embedder, chat } = createAi(env);
+// Ingestion runs in the API process (fine for v1; it can move to its own process unchanged).
+const worker = new IngestWorker(
+  { db, storage, embedder, llm: chat },
+  { concurrency: env.INGEST_CONCURRENCY },
+);
+worker.start();
+const queue = worker;
 
 const app = createApp({
   pool,
@@ -50,7 +54,10 @@ function shutdown(signal: string) {
   logger.info(`${signal} received, shutting down`);
   clearInterval(cleanup);
   server.close(() => {
-    void pool.end().finally(() => process.exit(0));
+    void worker
+      .stop()
+      .then(() => pool.end())
+      .finally(() => process.exit(0));
   });
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

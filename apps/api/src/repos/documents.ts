@@ -26,6 +26,7 @@ function toVersionInfo(v: VersionRow, currentVersionId: string | null): VersionI
     status: v.status,
     error: v.error,
     pageCount: v.pageCount,
+    progress: v.progress,
     createdAt: v.createdAt.toISOString(),
     isCurrent: v.id === currentVersionId,
   };

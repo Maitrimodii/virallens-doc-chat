@@ -44,6 +44,15 @@ These come from user requirements. Never break them to make something "work".
 - CSRF: SameSite=Lax, plus `sameOriginWrites`, which rejects state-changing requests whose `Origin` doesn't match.
 - Rate limits: per IP on sign-in and sign-up, and per account (failed attempts only) on sign-in.
 
+## Ingestion (apps/api/src/ingest)
+
+- Flow: parsers produce format-neutral `Block`s (heading, paragraph, table), then `chunker.ts`, then the embedder, then chunks are stored, then the summary, then `activate()`.
+- **No separate job table.** A `document_versions` row with status `queued` is the job. `worker.ts` claims it with `FOR UPDATE SKIP LOCKED`, heart-beats `locked_at`, and re-queues stale jobs.
+- Errors: throw `PermanentIngestError` (with a plain-language message, which users see) for anything a retry can't fix. Anything else is retried with backoff up to `maxAttempts`, then gets a generic message. Never put internal error text in `document_versions.error`.
+- `activate()` only moves `current_version_id` forward (by version number), in one transaction.
+- PDF tables are rebuilt from text positions (`parsers/pdf.ts`). Change those heuristics only alongside a `makeReportPdf` test in `pdf.test.ts`.
+- AI goes through `ai/types.ts` interfaces. Tests use `FakeEmbedder` (a deterministic bag of words) and `FakeChatModel`; never call Gemini from tests.
+
 ## Conventions
 
 - ESM everywhere. API imports use `.js` suffixes.

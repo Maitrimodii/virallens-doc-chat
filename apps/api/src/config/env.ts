@@ -18,6 +18,9 @@ const envSchema = z.object({
   GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
   GEMINI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
   EMBED_DIM: z.coerce.number().int().positive().default(768),
+  /** Gemini free tier limits embedding tokens per minute; the embedder throttles itself to this. */
+  EMBED_TOKENS_PER_MINUTE: z.coerce.number().int().positive().default(25_000),
+  INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(1),
 
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   LOCAL_STORAGE_DIR: z.string().default('./data/uploads'),

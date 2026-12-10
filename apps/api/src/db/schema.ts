@@ -103,11 +103,22 @@ export const documentVersions = pgTable(
     pageCount: integer('page_count'),
     summary: text('summary'),
     suggestedQuestions: jsonb('suggested_questions').$type<string[]>(),
+    // --- ingestion job state: the version row IS the job (see ingest/worker.ts) ---
+    attempts: integer('attempts').notNull().default(0),
+    /** Heartbeat while a worker processes the version; stale locks are recovered. */
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    /** Earliest time a queued (or retried) version may be picked up. */
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 0-100, for the UI while processing. */
+    progress: integer('progress').notNull().default(0),
     ...timestamps,
   },
   (t) => [
     uniqueIndex('document_versions_doc_version_uq').on(t.documentId, t.versionNo),
     index('document_versions_user_idx').on(t.userId),
+    index('document_versions_queue_idx')
+      .on(t.nextAttemptAt)
+      .where(sql`status = 'queued'`),
   ],
 );
 

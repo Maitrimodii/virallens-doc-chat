@@ -12,6 +12,8 @@ export interface VersionInfo {
   /** Human-readable reason when status is "failed". */
   error: string | null;
   pageCount: number | null;
+  /** 0-100 while processing. */
+  progress: number;
   createdAt: string;
   /** True for the one version answers are drawn from. */
   isCurrent: boolean;
