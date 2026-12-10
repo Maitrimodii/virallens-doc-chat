@@ -14,6 +14,7 @@ TypeScript throughout: Next.js (App Router) and Tailwind in `apps/web`, Express 
 docker compose up --build        # everything: db + api + web on http://localhost:3000
 npm run dev                      # db in docker, api + web on the host with hot reload
 npm run typecheck && npm run lint && npm test   # run all three before every commit
+npm run eval                     # end-to-end quality check against real Gemini (uses free-tier quota)
 ```
 
 ## Non-negotiable invariants
@@ -63,6 +64,12 @@ These come from user requirements. Never break them to make something "work".
 - Answers are validated before they're shown, so there is no token streaming: `POST /conversations/:id/messages` returns JSON.
 - `appendExchange()` locks the cited documents `FOR SHARE`, so a document deleted mid-answer can't leave its answer behind.
 - Gemini client (`ai/gemini-chat.ts`): retry, fallback and output rules are in `docs/decisions.md`. Model ids and thinking levels must be checked against the live models API before they're changed, and never sent with `temperature`.
+
+## Evaluation (apps/api/eval)
+
+- `npm run eval` builds a throwaway `doc_chat_eval` database, uploads a generated corpus through the real API, asks about 34 questions against real Gemini, and writes `eval/results/latest.md`.
+- Run it after any change to prompts, retrieval, chunking or models, and compare with the committed result. Add a case for every bug found in real use.
+- Retrieval scores are recorded per question, so `--floor` values can be compared without asking the model again.
 
 ## Frontend (apps/web)
 

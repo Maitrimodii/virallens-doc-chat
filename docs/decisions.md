@@ -86,6 +86,26 @@ This doesn't loosen grounding: citations are still required and checked, and the
 - **No token streaming.** An answer is only shown after its citations are checked, so streaming tokens would show text that might then be withdrawn. A typical turn takes 1–4 s; the UI shows a pending state.
 - **Rate limit:** `CHAT_RATE_LIMIT` questions per account per minute (default 10). A turn can make up to 2 × 5 model calls in the worst case, and the free tier has per-minute quotas.
 
+## Evaluation and the similarity floor
+
+`npm run eval` (`apps/api/eval`) uploads a generated corpus through the real API and asks 34 questions against real Gemini. The corpus is a 4-page PDF with tables, a DOCX contract, a Markdown travel policy that contradicts itself, a price list in two versions, a TXT file with a planted injection, and an unrelated recipe. The committed result is in `apps/api/eval/results/latest.md`.
+
+| Metric                                   | Run 1              | Run 2 (committed) |
+| ---------------------------------------- | ------------------ | ----------------- |
+| Answerable questions answered correctly  | 91% (21/23)        | 100% (23/23)      |
+| Citations on the right document and page | 100%               | 100%              |
+| Unanswerable questions declined          | 100% (9/9)         | 100% (9/9)        |
+| Hallucinations / false abstentions       | 0 / 0              | 0 / 0             |
+| Generation errors                        | 2 (Gemini 503/429) | 0                 |
+| Latency p50 / p90                        | 8.0 s / 11.6 s     | 1.7 s / 2.1 s     |
+
+What this shows:
+
+- **Run 1's two misses were free-tier outages, not wrong answers.** They were shown as "temporary, try again", which is the intended behaviour. The latency difference comes from the same outages: an embedding call takes about 0.5 s, and run 1's slow turns were spent waiting on 503 retries. Run 2 needed no retries or fallback model at all.
+- **The similarity floor barely matters for quality.** The sweep from 0.55 to 0.70 is flat: every answerable question still reaches its source, and only 2 of the 9 unanswerable questions are stopped before the model. That's because keyword matches bypass the floor, and most off-topic questions share a word with some document. **The model's `coverage: none` is the real guard**, and it declined all 9. The floor stays at 0.62, where it saves a model call on clearly unrelated questions without risking answerable ones.
+- **Versions, conflicts and injection held:** v2 prices only, the conflicting London cap is reported as a conflict, and the planted instruction is ignored.
+- **Limits:** 34 questions on documents we wrote ourselves is a smoke test, not a benchmark. Reviewers' documents (long, scanned, multi-column) will be harder. Every real bug should become a new case.
+
 ## Privacy note (free tier)
 
 Google's terms let free-tier ("Unpaid Services") prompts and responses be used to improve Google products, and human reviewers may read them. Google advises against sending confidential data. That conflicts with the "my documents are private" requirement. It's acceptable for a demo with test documents, and it's listed as the top risk in the README. The fix is a paid key; no code change is needed. In the EEA, Switzerland and the UK, the paid-service terms apply even to free use.
