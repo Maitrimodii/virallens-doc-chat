@@ -1,0 +1,55 @@
+import { z } from 'zod';
+
+/**
+ * All configuration comes from the environment and is validated once at boot.
+ * A missing or malformed value fails fast with a readable message instead of
+ * surfacing later as an obscure runtime error.
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  API_PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1),
+
+  GEMINI_API_KEY: z.string().default(''),
+  GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
+  EMBED_DIM: z.coerce.number().int().positive().default(768),
+
+  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+  LOCAL_STORAGE_DIR: z.string().default('./data/uploads'),
+  MAX_UPLOAD_MB: z.coerce.number().positive().default(50),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default('auto'),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Matches the `db` service in docker-compose.yml, so `npm run dev` works without a .env file. */
+const LOCAL_DATABASE_URL = 'postgres://doc_chat:doc_chat@localhost:5432/doc_chat';
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const withDefaults =
+    source.NODE_ENV === 'production' || source.DATABASE_URL
+      ? source
+      : { ...source, DATABASE_URL: LOCAL_DATABASE_URL };
+  const parsed = envSchema.safeParse(withDefaults);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
+    throw new Error(`Invalid environment configuration:\n${issues.join('\n')}`);
+  }
+  const env = parsed.data;
+  if (env.STORAGE_DRIVER === 's3') {
+    for (const key of [
+      'S3_ENDPOINT',
+      'S3_BUCKET',
+      'S3_ACCESS_KEY_ID',
+      'S3_SECRET_ACCESS_KEY',
+    ] as const) {
+      if (!env[key]) throw new Error(`${key} is required when STORAGE_DRIVER=s3`);
+    }
+  }
+  return env;
+}

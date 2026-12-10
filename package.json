@@ -1,0 +1,25 @@
+{
+  "name": "virallens-doc-chat",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run db:up && concurrently -k -n api,web -c blue,magenta \"npm run dev -w @virallens/api\" \"npm run dev -w @virallens/web\"",
+    "db:up": "docker compose up -d db",
+    "build": "npm run build -w @virallens/api && npm run build -w @virallens/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0",
+    "prettier": "^3.6.0",
+    "typescript": "^5.9.0"
+  }
+}

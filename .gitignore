@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# secrets — never commit
+.env
+.env.*
+!.env.example
+
+# local data
+data/
+uploads/
+
+.DS_Store
+*.log
+
+# assignment brief (kept local)
+ViralLens_Take-Home__Chat_With_Your_Documents.pdf
