@@ -28,6 +28,7 @@ export interface AppDeps {
     accountRateLimit: number;
     maxUploadBytes: number;
     chatRateLimit: number;
+    uploadRateLimit: number;
     minSimilarity: number;
     topK: number;
     maxOutputTokens: number;

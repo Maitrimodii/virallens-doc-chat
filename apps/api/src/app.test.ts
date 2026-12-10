@@ -23,6 +23,7 @@ function appWithPool(ok: boolean) {
       accountRateLimit: 10,
       maxUploadBytes: 1024,
       chatRateLimit: 10,
+      uploadRateLimit: 10,
       minSimilarity: 0.2,
       topK: 8,
       maxOutputTokens: 2048,

@@ -17,6 +17,8 @@ const envSchema = z.object({
   AUTH_ACCOUNT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
   /** Questions per account per minute. Each can take several model calls on the free tier. */
   CHAT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
+  /** Uploads (new documents and new versions) per account per hour. */
+  UPLOAD_RATE_LIMIT: z.coerce.number().int().positive().default(60),
 
   GEMINI_API_KEY: z.string().default(''),
   /** Model ids were checked against the live models API; see docs/decisions.md before changing. */

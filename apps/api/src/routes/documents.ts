@@ -3,6 +3,7 @@ import { unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Router, type Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
 import { MAX_TITLE_LENGTH } from '@virallens/shared';
@@ -21,10 +22,21 @@ const uploadFields = z.object({ title: z.string().max(MAX_TITLE_LENGTH).optional
 
 export function documentsRouter(
   deps: DocumentServiceDeps,
-  opts: { maxUploadBytes: number },
+  opts: { maxUploadBytes: number; uploadRateLimit: number },
 ): Router {
   const router = Router();
   const auth = requireAuth(deps.db);
+
+  // Each upload costs storage and embedding quota; cap them per account. Runs before
+  // multer, so a limited request is rejected before its body is written to disk.
+  const uploadLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: opts.uploadRateLimit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => `upload:${currentUser(req).id}`,
+    message: { error: 'Upload limit reached. Please wait a while before uploading more files.' },
+  });
 
   const tmpDir = path.join(os.tmpdir(), 'doc-chat-uploads');
   mkdirSync(tmpDir, { recursive: true });
@@ -52,7 +64,7 @@ export function documentsRouter(
     res.json({ documents: await listDocuments(deps.db, currentUser(req).id) });
   });
 
-  router.post('/documents', auth, upload, async (req, res) => {
+  router.post('/documents', auth, uploadLimiter, upload, async (req, res) => {
     const { title } = uploadFields.parse(req.body ?? {});
     const doc = await withUpload(req, (file) =>
       createDocument(deps, currentUser(req).id, file, title),
@@ -66,7 +78,7 @@ export function documentsRouter(
     res.json({ document: doc });
   });
 
-  router.post('/documents/:id/versions', auth, upload, async (req, res) => {
+  router.post('/documents/:id/versions', auth, uploadLimiter, upload, async (req, res) => {
     const documentId = idParam(req, 'id');
     const doc = await withUpload(req, (file) =>
       addVersion(deps, currentUser(req).id, documentId, file),
