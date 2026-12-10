@@ -53,6 +53,13 @@ These come from user requirements. Never break them to make something "work".
 - PDF tables are rebuilt from text positions (`parsers/pdf.ts`). Change those heuristics only alongside a `makeReportPdf` test in `pdf.test.ts`.
 - AI goes through `ai/types.ts` interfaces. Tests use `FakeEmbedder` (a deterministic bag of words) and `FakeChatModel`; never call Gemini from tests.
 
+## Retrieval and answers (apps/api/src/retrieval, apps/api/src/chat)
+
+- `retrieve()` is hybrid: vector search (HNSW with iterative scan) plus OR-ed full-text search, merged with reciprocal rank fusion. A chunk qualifies if its similarity is at least `RETRIEVAL_MIN_SIMILARITY` or it matches a keyword.
+- `answerQuestion()` returns `answered`, `abstained` or `failed`. **Never turn a model or embedder failure into "not found".** If nothing relevant is retrieved, abstain without calling the model.
+- Citations: every `[n]` must be a source that was sent. An answer with invalid citations, or none, is rejected and goes to the fallback model.
+- Gemini client (`ai/gemini-chat.ts`): retry, fallback and output rules are in `docs/decisions.md`. Model ids and thinking levels must be checked against the live models API before they're changed, and never sent with `temperature`.
+
 ## Conventions
 
 - ESM everywhere. API imports use `.js` suffixes.

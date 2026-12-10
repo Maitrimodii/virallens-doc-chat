@@ -46,3 +46,17 @@
   - An empty reply is raised as an error instead of being treated as "no content".
   - The end-to-end run also showed running headers surviving in 2-page PDFs; fixed, with a test.
 - **Lesson:** model names and behaviour change faster than training data. Check against the live API before building on them.
+
+### 5. Picked the primary model by reputation and kept a deprecated parameter (Gemini review)
+
+- **What the AI did:** after fixing the 404, it made `gemini-3.6-flash` the primary model because it's the "bigger" Flash model. It also kept sending `temperature`.
+- **How it was caught:** the review asked for model IDs to be checked against Google's live docs and our key, not training knowledge.
+  - The docs say `temperature` is ignored on 3.6+ and will become a 400 error.
+  - Measured probes showed 3.6-flash failing about half the time on the free tier (504 after 29.5 s, 503, 429), while `gemini-3.5-flash-lite` gave equally correct, cited answers in 1–4 s.
+  - A unit test for the overall deadline also showed the client retrying a timed-out model with 4 s left, instead of switching to the fallback.
+- **Fix:**
+  - `gemini-3.5-flash-lite` is now primary and `gemini-3.6-flash` the fallback, both at minimal thinking.
+  - `temperature` is removed.
+  - Per-attempt and overall time limits.
+  - A same-model retry only happens when a full attempt still fits before the deadline.
+  - The reasoning is in `docs/decisions.md`.
