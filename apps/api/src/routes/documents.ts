@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { MAX_TITLE_LENGTH } from '@virallens/shared';
 import { currentUser, requireAuth } from '../auth/middleware.js';
 import { HttpError, notFound } from '../http/errors.js';
+import { idParam } from '../http/params.js';
 import { findVersion, getDocument, listDocuments } from '../repos/documents.js';
 import {
   addVersion,
@@ -15,14 +16,6 @@ import {
   removeDocument,
   type DocumentServiceDeps,
 } from '../documents/service.js';
-
-const uuid = z.uuid();
-/** Any malformed id is simply "not found": same answer as someone else's id. */
-function idParam(req: Request, name: string): string {
-  const parsed = uuid.safeParse(req.params[name]);
-  if (!parsed.success) throw notFound();
-  return parsed.data;
-}
 
 const uploadFields = z.object({ title: z.string().max(MAX_TITLE_LENGTH).optional() });
 

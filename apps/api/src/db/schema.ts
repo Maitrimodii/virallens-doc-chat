@@ -1,6 +1,5 @@
 import { sql } from 'drizzle-orm';
 import {
-  boolean,
   customType,
   index,
   integer,
@@ -167,8 +166,10 @@ export const conversations = pgTable(
     /** Null = search all of the user's documents. */
     documentScope: uuid('document_scope').array(),
     ...timestamps,
+    /** Bumped on every new message, so the sidebar can sort by activity. */
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('conversations_user_idx').on(t.userId)],
+  (t) => [index('conversations_user_idx').on(t.userId, t.updatedAt)],
 );
 
 export interface Citation {
@@ -186,6 +187,8 @@ export interface Citation {
 }
 
 export const messageRole = pgEnum('message_role', ['user', 'assistant']);
+/** Assistant messages only: was the question answered, abstained on, or did generation fail? */
+export const messageOutcome = pgEnum('message_outcome', ['answered', 'abstained', 'failed']);
 
 export const messages = pgTable(
   'messages',
@@ -200,7 +203,9 @@ export const messages = pgTable(
     role: messageRole('role').notNull(),
     content: text('content').notNull(),
     citations: jsonb('citations').$type<Citation[]>().notNull().default([]),
-    abstained: boolean('abstained').notNull().default(false),
+    outcome: messageOutcome('outcome'),
+    /** Machine-readable reason for an abstention or failure (e.g. no_relevant_sources, temporary). */
+    reason: text('reason'),
     ...timestamps,
   },
   (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],

@@ -4,6 +4,7 @@ import type pg from 'pg';
 import type { Database } from './db/client.js';
 import type { Storage } from './storage/index.js';
 import { createApp } from './app.js';
+import { FakeChatModel, FakeEmbedder } from './ai/fake.js';
 
 function appWithPool(ok: boolean) {
   const pool = {
@@ -14,7 +15,18 @@ function appWithPool(ok: boolean) {
     db: {} as Database,
     storage: {} as Storage,
     queue: { enqueue: async () => undefined },
-    config: { cookieSecure: false, authRateLimit: 10, accountRateLimit: 10, maxUploadBytes: 1024 },
+    embedder: new FakeEmbedder(),
+    llm: new FakeChatModel(),
+    config: {
+      cookieSecure: false,
+      authRateLimit: 10,
+      accountRateLimit: 10,
+      maxUploadBytes: 1024,
+      chatRateLimit: 10,
+      minSimilarity: 0.2,
+      topK: 8,
+      maxOutputTokens: 2048,
+    },
   });
 }
 

@@ -60,3 +60,17 @@
   - Per-attempt and overall time limits.
   - A same-model retry only happens when a full attempt still fits before the deadline.
   - The reasoning is in `docs/decisions.md`.
+
+### 6. Said a setting was wired up when it wasn't (Milestone 5)
+
+- **What the AI did:** in the Gemini review it added `GEMINI_DEADLINE_MS` to the env schema and `.env.example`, and reported that the 40 s overall deadline was configurable. `createAi()` never passed it to the client, so the client always used its built-in 40 s default and the variable did nothing.
+- **How it was caught:** while wiring the chat routes, the AI re-read `ai/index.ts` and saw only `timeoutMs` being passed. The unit tests built `GeminiChatModel` directly, so none of them covered the env → client path.
+- **Fix:** pass `deadlineMs`, and add `ai/index.test.ts`, which builds the client from env values and checks that the timeout, deadline and models reach it.
+- **Lesson:** a setting isn't done until a test reads it from the environment.
+
+### 7. Answer prompt abstained when the documents answered the question in part (Milestone 5)
+
+- **What the AI did:** it designed the answer reply as `{answerable: boolean, answer}`, with the rule "if the sources don't contain the answer, answerable = false".
+- **How it was caught:** the end-to-end run through Docker with real Gemini. After "What is the hotel cap in London?", the follow-up "And what about meals?" was rewritten to "What is the meal cap in London?". The policy only gives a general $65 daily allowance, so the model said the documents didn't contain the answer, even though it could see the $65. Replaying the turn locally showed the cause. In one run the model even wrote "they only specify a daily meal allowance of $65" while still marking the question unanswerable. "What is the hotel cap in Paris?" (where the general $180 rule applies) behaved the same way.
+- **Fix:** the reply is now `{answer, coverage: full | partial | none}`, with `answer` first so the model writes from the sources before judging. "partial" means answer with what the sources say, cite it, and state what's missing. Only "none" abstains. Citations are still required and checked, and a live re-check showed the planted "unlimited leave [7]" injection was still ignored.
+- **Lesson:** a yes/no "answerable" flag turns honest partial answers into misleading "not found" replies. Only real runs show it: every fake-model test passed.

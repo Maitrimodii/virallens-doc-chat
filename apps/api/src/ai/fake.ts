@@ -59,6 +59,11 @@ export class FakeChatModel implements ChatModel {
   readonly requests: JsonRequest<unknown>[] = [];
   private readonly queue: (unknown | Error)[] = [];
 
+  reset(): void {
+    this.requests.length = 0;
+    this.queue.length = 0;
+  }
+
   respondWith(...responses: (unknown | Error)[]): this {
     this.queue.push(...responses);
     return this;

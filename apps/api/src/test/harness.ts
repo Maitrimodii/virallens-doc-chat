@@ -7,6 +7,7 @@ import { afterAll, beforeEach } from 'vitest';
 import { createApp, type AppDeps } from '../app.js';
 import { createDb, type Database } from '../db/client.js';
 import { LocalDiskStorage } from '../storage/local.js';
+import { FakeChatModel, FakeEmbedder } from '../ai/fake.js';
 import { testDatabaseUrl } from './db-url.js';
 
 export interface TestContext {
@@ -17,6 +18,9 @@ export interface TestContext {
   storageDir: string;
   /** Version ids handed to the ingestion queue, in order. Cleared before each test. */
   enqueued: string[];
+  embedder: FakeEmbedder;
+  /** Script replies with `llm.respondWith(...)`; inspect `llm.requests`. Reset before each test. */
+  llm: FakeChatModel;
 }
 
 export const TEST_MAX_UPLOAD_BYTES = 64 * 1024;
@@ -30,16 +34,25 @@ export function useTestApp(config: Partial<AppDeps['config']> = {}): TestContext
   const db = createDb(pool);
   const storageDir = mkdtempSync(path.join(os.tmpdir(), 'doc-chat-test-storage-'));
   const enqueued: string[] = [];
+  const embedder = new FakeEmbedder();
+  // A stable object the app holds; its script is swapped out before each test.
+  const llm = new FakeChatModel();
   const app = createApp({
     pool,
     db,
     storage: new LocalDiskStorage(storageDir),
     queue: { enqueue: async (id) => void enqueued.push(id) },
+    embedder,
+    llm,
     config: {
       cookieSecure: false,
       authRateLimit: 1000,
       accountRateLimit: 1000,
       maxUploadBytes: TEST_MAX_UPLOAD_BYTES,
+      chatRateLimit: 1000,
+      minSimilarity: 0.2,
+      topK: 8,
+      maxOutputTokens: 2048,
       ...config,
     },
   });
@@ -50,13 +63,14 @@ export function useTestApp(config: Partial<AppDeps['config']> = {}): TestContext
     rmSync(storageDir, { recursive: true, force: true });
     mkdirSync(storageDir, { recursive: true });
     enqueued.length = 0;
+    llm.reset();
   });
   afterAll(async () => {
     await pool.end();
     rmSync(storageDir, { recursive: true, force: true });
   });
 
-  return { pool, db, app, storageDir, enqueued };
+  return { pool, db, app, storageDir, enqueued, embedder, llm };
 }
 
 /** Signs up a fresh user and returns a cookie-carrying agent plus the user record. */

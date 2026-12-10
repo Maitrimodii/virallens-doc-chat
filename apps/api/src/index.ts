@@ -31,11 +31,17 @@ const app = createApp({
   db,
   storage,
   queue,
+  embedder,
+  llm: chat,
   config: {
     maxUploadBytes: env.MAX_UPLOAD_MB * 1024 * 1024,
     cookieSecure: env.COOKIE_SECURE,
     authRateLimit: env.AUTH_RATE_LIMIT,
     accountRateLimit: env.AUTH_ACCOUNT_RATE_LIMIT,
+    chatRateLimit: env.CHAT_RATE_LIMIT,
+    minSimilarity: env.RETRIEVAL_MIN_SIMILARITY,
+    topK: env.RETRIEVAL_TOP_K,
+    maxOutputTokens: env.ANSWER_MAX_OUTPUT_TOKENS,
   },
 });
 

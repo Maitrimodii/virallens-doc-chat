@@ -1,0 +1,90 @@
+import { z } from 'zod';
+
+/** Request/response contracts for conversations and messages. */
+
+export const MAX_QUESTION_LENGTH = 2000;
+export const MAX_SCOPE_DOCUMENTS = 50;
+export const MAX_CONVERSATION_TITLE_LENGTH = 120;
+
+/** Null (or omitted) = search all of the user's documents. */
+const documentScope = z
+  .array(z.uuid())
+  .min(1, 'Choose at least one document, or search all documents.')
+  .max(MAX_SCOPE_DOCUMENTS)
+  .transform((ids) => [...new Set(ids)]);
+
+const title = z.string().trim().min(1).max(MAX_CONVERSATION_TITLE_LENGTH);
+
+export const createConversationSchema = z.object({
+  title: title.optional(),
+  documentIds: documentScope.nullable().optional(),
+});
+export type CreateConversation = z.infer<typeof createConversationSchema>;
+
+export const updateConversationSchema = z
+  .object({ title: title.optional(), documentIds: documentScope.nullable().optional() })
+  .refine((v) => v.title !== undefined || v.documentIds !== undefined, 'Nothing to update.');
+export type UpdateConversation = z.infer<typeof updateConversationSchema>;
+
+export const sendMessageSchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, 'Type a question.')
+    .max(MAX_QUESTION_LENGTH, `Questions can be at most ${MAX_QUESTION_LENGTH} characters.`),
+});
+export type SendMessage = z.infer<typeof sendMessageSchema>;
+
+export interface CitationInfo {
+  n: number;
+  documentId: string;
+  versionId: string;
+  versionNo: number;
+  title: string;
+  page: number | null;
+  section: string | null;
+  /** Null once the source document has been deleted. */
+  snippet: string | null;
+  /** The source document was deleted after this answer was given. */
+  deleted: boolean;
+  /** The cited version is no longer the document's current version. */
+  superseded: boolean;
+}
+
+export type MessageOutcome = 'answered' | 'abstained' | 'failed';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  /** Assistant messages only. */
+  outcome: MessageOutcome | null;
+  /**
+   * Assistant messages only. Abstained: no_documents | no_relevant_sources | not_in_sources | scope_empty.
+   * Failed: temporary | configuration | blocked | unverifiable.
+   */
+  reason: string | null;
+  /** True when a failed answer may succeed if the question is asked again. */
+  retryable: boolean;
+  citations: CitationInfo[];
+  createdAt: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  /** Null = all documents. */
+  documentIds: string[] | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: ChatMessage[];
+}
+
+export interface SendMessageResponse {
+  userMessage: ChatMessage;
+  assistantMessage: ChatMessage;
+  conversation: ConversationSummary;
+}

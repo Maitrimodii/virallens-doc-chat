@@ -52,7 +52,7 @@ Verified on 2026-12-10 against Google's live documentation (now hosted at aistud
 ## Retrieval failure versus generation failure
 
 - **No relevant chunks** (no keyword match and no vector similarity ≥ `RETRIEVAL_MIN_SIMILARITY`): abstain **without calling Gemini**.
-- **The only model "no-answer"** is a reply that finished with `STOP`, passed the schema, and set `answerable: false`.
+- **The only model "no-answer"** is a reply that finished with `STOP`, passed the schema, and set `coverage: "none"`.
 - **Any embedder or model failure** is returned as `failed`, with a message that explicitly says it isn't a "not found" result.
 
 **Similarity floor of 0.62.** This comes from real `gemini-embedding-001` scores at 768 dimensions:
@@ -68,7 +68,23 @@ The floor sits above the "related" band. Those questions are answered by the mod
 ## Validation
 
 - The reply schema is one zod schema. It's converted to JSON Schema for Gemini's `responseJsonSchema` (Gemini accepted it in live runs), and the same schema validates the reply. Gemini silently drops some constraints, so validating ourselves is required.
-- Citations: every `[n]` must be a source we actually sent (1…k), and an answer marked answerable must cite at least one source. A reply that fails either check goes to the fallback model and is never returned to the user.
+- Citations: every `[n]` must be a source we actually sent (1…k), and an answer whose coverage is `full` or `partial` must cite at least one source. A reply that fails either check goes to the fallback model and is never returned to the user.
+
+## Partial answers
+
+The reply is `{answer, coverage: full | partial | none}`, with `answer` first so the model writes from the sources before judging coverage. The first version used a yes/no `answerable` flag. In live runs it abstained on "What is the meal cap in London?" even though the policy states a general $65 daily allowance, and in one run the model quoted the $65 while still marking the question unanswerable. Now:
+
+- `partial`: answer with what the sources say, cite it, and state what they don't cover ("the sources don't name a London-specific cap; the daily allowance is $65 [1]").
+- `none`: nothing in the sources helps, so abstain.
+
+This doesn't loosen grounding: citations are still required and checked, and the planted-injection check still passes. There is some variance on borderline questions. "Hotel cap in Paris?" (the general rule is "$180 in most cities") was answered once and declined once. A refusal there is cautious, not wrong. The evaluation set will measure it.
+
+## Conversations
+
+- **Follow-ups** are rewritten into a standalone question (one small call, 512-token budget, minimal thinking) from the last 6 turns, counting only questions and answered replies. Retrieval and the answer then see only the standalone question, never the raw history, so earlier answers can't smuggle unsourced claims into a new answer.
+- **If the rewrite fails**, the turn fails as temporary. Falling back to the raw follow-up ("and what about meals?") would often retrieve nothing and wrongly say the documents don't cover it.
+- **No token streaming.** An answer is only shown after its citations are checked, so streaming tokens would show text that might then be withdrawn. A typical turn takes 1–4 s; the UI shows a pending state.
+- **Rate limit:** `CHAT_RATE_LIMIT` questions per account per minute (default 10). A turn can make up to 2 × 5 model calls in the worst case, and the free tier has per-minute quotas.
 
 ## Privacy note (free tier)
 

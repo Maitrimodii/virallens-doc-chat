@@ -15,6 +15,8 @@ const envSchema = z.object({
   COOKIE_SECURE: z.stringbool().optional(),
   AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(20),
   AUTH_ACCOUNT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
+  /** Questions per account per minute. Each can take several model calls on the free tier. */
+  CHAT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
 
   GEMINI_API_KEY: z.string().default(''),
   /** Model ids were checked against the live models API; see docs/decisions.md before changing. */

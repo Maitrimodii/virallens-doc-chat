@@ -83,7 +83,7 @@ describe('answering with citations', () => {
     const docId = await upload(agent, LEASE, 'lease.md');
     await ingestAll();
     const llm = new FakeChatModel().respondWith({
-      answerable: true,
+      coverage: 'full',
       answer: 'The monthly rent is $1,200 [1].',
     });
 
@@ -132,12 +132,12 @@ describe('answering with citations', () => {
     expect(llm.requests).toHaveLength(0);
   });
 
-  it('a valid "not answerable" reply is the only way the model can produce a no-answer', async () => {
+  it('a valid coverage "none" reply is the only way the model can produce a no-answer', async () => {
     const { agent, user } = await signUp(ctx.app, 'notin@example.com');
     await upload(agent, LEASE, 'lease.md');
     await ingestAll();
     const llm = new FakeChatModel().respondWith({
-      answerable: false,
+      coverage: 'none',
       answer: 'No deposit amount is stated.',
     });
     const res = expectKind(await ask(user.id, 'How much is the rent deposit?', llm), 'abstained');
@@ -152,7 +152,7 @@ describe('citation validation', () => {
     await upload(agent, LEASE, 'lease.md');
     await ingestAll();
     const llm = new FakeChatModel().respondWith({
-      answerable: true,
+      coverage: 'full',
       answer: 'Rent is $1,200 [1], due monthly [9].',
     });
     const res = expectKind(await ask(user.id, 'What is the rent?', llm), 'failed');
@@ -164,7 +164,7 @@ describe('citation validation', () => {
     const { agent, user } = await signUp(ctx.app, 'nocite@example.com');
     await upload(agent, LEASE, 'lease.md');
     await ingestAll();
-    const llm = new FakeChatModel().respondWith({ answerable: true, answer: 'Rent is $1,200.' });
+    const llm = new FakeChatModel().respondWith({ coverage: 'full', answer: 'Rent is $1,200.' });
     expect(expectKind(await ask(user.id, 'What is the rent?', llm), 'failed').reason).toBe(
       'unverifiable',
     );
@@ -184,8 +184,8 @@ describe('citation validation', () => {
         ],
       });
     const script: Record<string, GenerateContentResponse[]> = {
-      primary: [json({ answerable: true, answer: 'Rent is $1,200 [7].' })],
-      fallback: [json({ answerable: true, answer: 'Rent is $1,200 [1].' })],
+      primary: [json({ coverage: 'full', answer: 'Rent is $1,200 [7].' })],
+      fallback: [json({ coverage: 'full', answer: 'Rent is $1,200 [1].' })],
     };
     const llm = new GeminiChatModel({
       models: [
@@ -202,14 +202,14 @@ describe('citation validation', () => {
 
   it('parses citation formats and validates ranges', () => {
     expect(citedIds('A [1]. B [2][3]. C [1, 4]. Not a cite: [x], [2-3].')).toEqual([1, 2, 3, 4]);
-    expect(() => validateCitations({ answerable: true, answer: 'x [3]' }, 3)).not.toThrow();
-    expect(() => validateCitations({ answerable: true, answer: 'x [0]' }, 3)).toThrow(
+    expect(() => validateCitations({ coverage: 'full', answer: 'x [3]' }, 3)).not.toThrow();
+    expect(() => validateCitations({ coverage: 'full', answer: 'x [0]' }, 3)).toThrow(
       GenerationError,
     );
-    expect(() => validateCitations({ answerable: true, answer: 'x [4]' }, 3)).toThrow(
+    expect(() => validateCitations({ coverage: 'full', answer: 'x [4]' }, 3)).toThrow(
       /unknown source ids: 4/,
     );
-    expect(() => validateCitations({ answerable: false, answer: 'missing' }, 3)).not.toThrow();
+    expect(() => validateCitations({ coverage: 'none', answer: 'missing' }, 3)).not.toThrow();
   });
 });
 
@@ -277,7 +277,7 @@ describe('retrieval boundaries', () => {
     await ingestAll();
 
     const llm = new FakeChatModel().respondWith({
-      answerable: true,
+      coverage: 'full',
       answer: 'The rent is $1,200 [1].',
     });
     const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'answered');
@@ -295,7 +295,7 @@ describe('retrieval boundaries', () => {
     await ingestAll();
 
     const llm = new FakeChatModel().respondWith({
-      answerable: true,
+      coverage: 'full',
       answer: 'The rent is $1,200 [1].',
     });
     await ask(a.user.id, 'What is the monthly rent?', llm);
@@ -309,7 +309,7 @@ describe('retrieval boundaries', () => {
     const other = await upload(agent, 'The monthly rent for the garage is $150.', 'garage.txt');
     await ingestAll();
     const llm = new FakeChatModel().respondWith({
-      answerable: true,
+      coverage: 'full',
       answer: 'The garage rent is $150 [1].',
     });
     await ask(user.id, 'What is the monthly rent?', llm, { documentIds: [other] });
@@ -327,7 +327,7 @@ describe('retrieval boundaries', () => {
     );
     await ingestAll();
     const llm = new FakeChatModel().respondWith({
-      answerable: true,
+      coverage: 'full',
       answer: 'The rent is $1,200 [1].',
     });
     await ask(user.id, 'What is the monthly rent?', llm);

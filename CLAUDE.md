@@ -58,6 +58,10 @@ These come from user requirements. Never break them to make something "work".
 - `retrieve()` is hybrid: vector search (HNSW with iterative scan) plus OR-ed full-text search, merged with reciprocal rank fusion. A chunk qualifies if its similarity is at least `RETRIEVAL_MIN_SIMILARITY` or it matches a keyword.
 - `answerQuestion()` returns `answered`, `abstained` or `failed`. **Never turn a model or embedder failure into "not found".** If nothing relevant is retrieved, abstain without calling the model.
 - Citations: every `[n]` must be a source that was sent. An answer with invalid citations, or none, is rejected and goes to the fallback model.
+- The reply is `{answer, coverage: full | partial | none}`. Only `none` abstains: a partial answer states what the sources don't cover. Don't go back to a yes/no "answerable" flag (see `docs/ai-notes.md` #7).
+- Chat turns (`chat/service.ts`): a follow-up is first rewritten into a standalone question (`chat/condense.ts`), which is used for both retrieval and the answer; the user's own words are what get stored. If the rewrite fails, the turn fails as temporary. Failed turns are stored, so history shows them, but they're never fed back to the model.
+- Answers are validated before they're shown, so there is no token streaming: `POST /conversations/:id/messages` returns JSON.
+- `appendExchange()` locks the cited documents `FOR SHARE`, so a document deleted mid-answer can't leave its snippet behind.
 - Gemini client (`ai/gemini-chat.ts`): retry, fallback and output rules are in `docs/decisions.md`. Model ids and thinking levels must be checked against the live models API before they're changed, and never sent with `temperature`.
 
 ## Conventions

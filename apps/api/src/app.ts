@@ -10,6 +10,8 @@ import { errorHandler } from './http/errors.js';
 import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
+import { conversationsRouter } from './routes/conversations.js';
+import type { ChatModel, Embedder } from './ai/types.js';
 import type { Storage } from './storage/index.js';
 import type { IngestQueue } from './ingest/queue.js';
 
@@ -18,16 +20,30 @@ export interface AppDeps {
   db: Database;
   storage: Storage;
   queue: IngestQueue;
+  embedder: Embedder;
+  llm: ChatModel;
   config: {
     cookieSecure: boolean;
     authRateLimit: number;
     accountRateLimit: number;
     maxUploadBytes: number;
+    chatRateLimit: number;
+    minSimilarity: number;
+    topK: number;
+    maxOutputTokens: number;
   };
 }
 
 /** Builds the Express app without listening, so tests can drive it with supertest. */
-export function createApp({ pool, db, storage, queue, config }: AppDeps): express.Express {
+export function createApp({
+  pool,
+  db,
+  storage,
+  queue,
+  embedder,
+  llm,
+  config,
+}: AppDeps): express.Express {
   const app = express();
   app.disable('x-powered-by');
   // One proxy hop: the Next.js server (or the hosting load balancer).
@@ -41,6 +57,7 @@ export function createApp({ pool, db, storage, queue, config }: AppDeps): expres
   app.use(healthRouter(pool));
   app.use(authRouter(db, config));
   app.use(documentsRouter({ db, storage, queue }, config));
+  app.use(conversationsRouter({ db, embedder, llm, config }, config));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
