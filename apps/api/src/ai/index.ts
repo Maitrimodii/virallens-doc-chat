@@ -39,6 +39,7 @@ export function createAi(env: Env): { embedder: Embedder; chat: ChatModel } {
       apiKey: env.GEMINI_API_KEY,
       models,
       timeoutMs: env.GEMINI_TIMEOUT_MS,
+      deadlineMs: env.GEMINI_DEADLINE_MS,
     }),
   };
 }
