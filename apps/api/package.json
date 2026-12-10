@@ -12,8 +12,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
     "@virallens/shared": "*",
+    "cookie-parser": "^1.4.7",
+    "drizzle-orm": "^0.45.4",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
     "helmet": "^8.1.0",
     "pg": "^8.16.0",
     "pino": "^9.9.0",
@@ -22,10 +26,12 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
+    "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.3",
     "@types/node": "^22.18.0",
     "@types/pg": "^8.15.0",
     "@types/supertest": "^6.0.3",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^9.35.0",
     "pino-pretty": "^13.1.0",
     "supertest": "^7.1.0",

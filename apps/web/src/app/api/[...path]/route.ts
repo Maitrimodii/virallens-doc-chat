@@ -18,6 +18,22 @@ const HOP_BY_HOP = new Set([
   'content-length',
 ]);
 
+/**
+ * The client IP to hand to the API (used for rate limiting).
+ * Next.js only fills X-Forwarded-For from the socket when the header is absent, so a
+ * client-supplied value would otherwise pass through untouched. With N trusted proxies
+ * in front of this server (TRUSTED_PROXY_HOPS, e.g. 1 behind a hosting load balancer),
+ * the real client is the entry the outermost trusted proxy appended: Nth from the right.
+ */
+function clientIp(req: Request): string | undefined {
+  const hops = Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS ?? 0) || 0);
+  const list = (req.headers.get('x-forwarded-for') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list[Math.max(0, list.length - hops)];
+}
+
 function apiBase(): string {
   return process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
 }
@@ -31,8 +47,20 @@ async function forward(req: Request, { params }: { params: Promise<{ path: strin
   req.headers.forEach((value, key) => {
     if (!HOP_BY_HOP.has(key.toLowerCase())) headers.set(key, value);
   });
-  headers.set('x-forwarded-host', incoming.host);
-  headers.set('x-forwarded-proto', incoming.protocol.replace(':', ''));
+  // Use the Host the browser sent, not req.url: in the standalone server req.url carries
+  // the bind address (0.0.0.0:3000), which would fail the API's same-origin check.
+  headers.set(
+    'x-forwarded-host',
+    req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? incoming.host,
+  );
+  headers.set(
+    'x-forwarded-proto',
+    req.headers.get('x-forwarded-proto') ?? incoming.protocol.replace(':', ''),
+  );
+
+  headers.delete('x-forwarded-for');
+  const ip = clientIp(req);
+  if (ip) headers.set('x-forwarded-for', ip);
 
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   let upstream: Response;

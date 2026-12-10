@@ -21,4 +21,13 @@ describe('loadEnv', () => {
       /S3_ENDPOINT/,
     );
   });
+
+  it('secure cookies default on in production and can be turned off', () => {
+    const base = { DATABASE_URL: 'postgres://x' };
+    expect(loadEnv({ ...base, NODE_ENV: 'production' }).COOKIE_SECURE).toBe(true);
+    expect(loadEnv({ ...base, NODE_ENV: 'production', COOKIE_SECURE: 'false' }).COOKIE_SECURE).toBe(
+      false,
+    );
+    expect(loadEnv(base).COOKIE_SECURE).toBe(false);
+  });
 });

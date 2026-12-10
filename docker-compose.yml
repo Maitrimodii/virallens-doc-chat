@@ -32,6 +32,8 @@ services:
       DATABASE_URL: postgres://doc_chat:doc_chat@db:5432/doc_chat
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       LOCAL_STORAGE_DIR: /app/data/uploads
+      # Local compose serves plain http on localhost; the hosted deploy uses https + secure cookies.
+      COOKIE_SECURE: 'false'
     volumes:
       - uploads:/app/data/uploads
     depends_on:

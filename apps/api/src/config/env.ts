@@ -9,6 +9,10 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().min(1),
+  /** Secure cookies need HTTPS. Defaults to true in production; local Docker over http sets false. */
+  COOKIE_SECURE: z.stringbool().optional(),
+  AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(20),
+  AUTH_ACCOUNT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
 
   GEMINI_API_KEY: z.string().default(''),
   GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
@@ -25,7 +29,7 @@ const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().optional(),
 });
 
-export type Env = z.infer<typeof envSchema>;
+export type Env = z.infer<typeof envSchema> & { COOKIE_SECURE: boolean };
 
 /** Matches the `db` service in docker-compose.yml, so `npm run dev` works without a .env file. */
 const LOCAL_DATABASE_URL = 'postgres://doc_chat:doc_chat@localhost:5432/doc_chat';
@@ -40,7 +44,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
     throw new Error(`Invalid environment configuration:\n${issues.join('\n')}`);
   }
-  const env = parsed.data;
+  const env = {
+    ...parsed.data,
+    COOKIE_SECURE: parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production',
+  };
   if (env.STORAGE_DRIVER === 's3') {
     for (const key of [
       'S3_ENDPOINT',

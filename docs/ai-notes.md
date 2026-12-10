@@ -19,3 +19,11 @@
   - The docs also show that Next 16's `proxy.ts` buffers request bodies and cuts them off at 10 MB. That would silently break 50 MB PDF uploads if an auth proxy were added later.
 - **How it was caught:** the generated `AGENTS.md` warns that this Next.js version differs from training data. Reading `node_modules/next/dist/docs/` before writing the config turned up both issues.
 - **Fix:** a streaming catch-all route handler (`apps/web/src/app/api/[...path]/route.ts`) that reads `API_INTERNAL_URL` when the server runs. The 10 MB caveat is recorded in `CLAUDE.md` so future agents won't add a `proxy.ts` that covers `/api`.
+
+### 2. Proxy forwarded the server's bind address as the host (Milestone 2)
+
+- **What the AI did:** the `/api/*` proxy built `X-Forwarded-Host` from `new URL(req.url).host`.
+- **Why it was wrong:** inside the standalone Next.js server, `req.url` carries the bind address (`0.0.0.0:3000`), not the host the browser used. The API's same-origin check (CSRF defence) therefore rejected every legitimate sign-up from the real app with 403.
+- **How it was caught:** all 25 unit tests passed, because supertest sets the headers directly. The bug only showed up in an end-to-end `curl` run through `docker compose`. The API logs showed `"x-forwarded-host":"0.0.0.0:3000"`.
+- **Fix:** forward the incoming `Host` header instead. The same end-to-end run also showed that Next.js keeps a client-supplied `X-Forwarded-For` (it only fills the header when it's missing), so IPs could be faked to dodge rate limits. The proxy now picks the client IP by trusted hop count (`TRUSTED_PROXY_HOPS`), and sign-in has a second limiter keyed on the account's email.
+- **Lesson:** run every milestone end-to-end through the real proxy, not only through supertest.

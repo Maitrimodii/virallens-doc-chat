@@ -20,6 +20,7 @@ COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/
 RUN npm ci --omit=dev -w @virallens/api && npm cache clean --force
 COPY --from=build /app/apps/api/dist apps/api/dist
+COPY apps/api/drizzle apps/api/drizzle
 RUN mkdir -p /app/data/uploads && chown -R node:node /app/data
 USER node
 WORKDIR /app/apps/api

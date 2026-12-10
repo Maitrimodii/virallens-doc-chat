@@ -33,15 +33,25 @@ These come from user requirements. Never break them to make something "work".
 - Read `node_modules/next/dist/docs/` before using a Next API you're unsure of (see `apps/web/AGENTS.md`).
 - The browser calls `/api/*`, and the route handler `apps/web/src/app/api/[...path]/route.ts` streams it to Express. Don't switch to `rewrites`: they're resolved at build time, and the API address is runtime config.
 - `proxy.ts` (formerly middleware) buffers request bodies and **truncates them at 10 MB**. If you add one, exclude `/api` from its matcher, or uploads will break.
+- The proxy forwards the browser's `Host` header as `X-Forwarded-Host` (not `req.url`, which carries the bind address `0.0.0.0:3000`). It also replaces `X-Forwarded-For` with a single client IP chosen by `TRUSTED_PROXY_HOPS`, because Next.js keeps a client-supplied `X-Forwarded-For`.
 - `LayoutProps` / `PageProps` are generated globals, so web typecheck runs `next typegen` first.
 - `cacheComponents` is on.
+
+## Auth model
+
+- Sessions use a random 32-byte token in an httpOnly, SameSite=Lax `sid` cookie. Only `sha256(token)` is stored, in `sessions`, so logout and expiry take effect server-side straight away.
+- On protected routes, use `requireAuth(db)` and then `currentUser(req).id`. That is the only source of the acting user's id.
+- CSRF: SameSite=Lax, plus `sameOriginWrites`, which rejects state-changing requests whose `Origin` doesn't match.
+- Rate limits: per IP on sign-in and sign-up, and per account (failed attempts only) on sign-in.
 
 ## Conventions
 
 - ESM everywhere. API imports use `.js` suffixes.
 - Validate every request with zod; shared contracts live in `packages/shared`.
 - `createApp(deps)` builds the Express app without listening, and tests drive it with supertest.
-- Tests sit next to the code as `*.test.ts` (vitest). Requirement-level tests (isolation, versioning, deletion) run against a real Postgres.
+- Tests sit next to the code as `*.test.ts` (vitest). They run against a real Postgres: `npm run db:up` first. Global setup recreates `doc_chat_test` and runs migrations. `useTestApp()` empties all tables before each test, and `signUp()` returns a cookie-carrying agent.
+- Schema changes: edit `src/db/schema.ts`, then run `npx drizzle-kit generate --name=<change>` in `apps/api` and commit the SQL. Migrations run automatically when the API starts.
+- Whenever a milestone touches the web↔API path, also check it end-to-end through `docker compose`. Supertest skips the proxy.
 - Small, focused commits.
 
 ## Submission bookkeeping
