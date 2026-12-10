@@ -50,6 +50,7 @@ export function useTestApp(config: Partial<AppDeps['config']> = {}): TestContext
       accountRateLimit: 1000,
       maxUploadBytes: TEST_MAX_UPLOAD_BYTES,
       chatRateLimit: 1000,
+      uploadRateLimit: 1000,
       minSimilarity: 0.2,
       topK: 8,
       maxOutputTokens: 2048,
