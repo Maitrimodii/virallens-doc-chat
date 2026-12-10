@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { l2Normalise, type ChatModel, type Embedder, type JsonRequest } from './types.js';
+import {
+  GenerationError,
+  l2Normalise,
+  type ChatModel,
+  type Embedder,
+  type JsonRequest,
+  type JsonResult,
+} from './types.js';
 
 const STOPWORDS = new Set(
   'the a an of to and or in on for is are was be by with at as it this that from'.split(' '),
@@ -43,9 +50,13 @@ export class FakeEmbedder implements Embedder {
   }
 }
 
-/** Returns queued responses in order; records requests for assertions. */
+/**
+ * Scripted chat model for tests. Each queued item is either a reply object (validated
+ * with the request's schema and `validate`, exactly like the real client) or an Error
+ * to throw. With nothing queued it returns a minimal summary-shaped reply.
+ */
 export class FakeChatModel implements ChatModel {
-  readonly requests: JsonRequest[] = [];
+  readonly requests: JsonRequest<unknown>[] = [];
   private readonly queue: (unknown | Error)[] = [];
 
   respondWith(...responses: (unknown | Error)[]): this {
@@ -53,12 +64,25 @@ export class FakeChatModel implements ChatModel {
     return this;
   }
 
-  async generateJson(req: JsonRequest): Promise<unknown> {
-    this.requests.push(req);
+  async generateJson<T>(req: JsonRequest<T>): Promise<JsonResult<T>> {
+    this.requests.push(req as JsonRequest<unknown>);
     const next = this.queue.length
       ? this.queue.shift()
       : { summary: 'A test document.', suggestedQuestions: [] };
     if (next instanceof Error) throw next;
-    return next;
+    const parsed = req.schema.safeParse(next);
+    if (!parsed.success)
+      throw new GenerationError('invalid_schema', 'fake reply did not match schema');
+    req.validate?.(parsed.data);
+    return {
+      data: parsed.data,
+      meta: {
+        model: 'fake',
+        finishReason: 'STOP',
+        calls: 1,
+        fallbackUsed: false,
+        usage: { prompt: 0, output: 0, thoughts: 0, total: 0 },
+      },
+    };
   }
 }

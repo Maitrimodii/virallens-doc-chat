@@ -2,20 +2,10 @@ import { ApiError, GoogleGenAI } from '@google/genai';
 import { estimateTokens } from '../ingest/chunker.js';
 import { logger } from '../logger.js';
 import { TokenBudget } from './rate-limit.js';
-import {
-  AiConfigError,
-  TransientAiError,
-  l2Normalise,
-  type ChatModel,
-  type Embedder,
-  type JsonRequest,
-} from './types.js';
+import { AiConfigError, TransientAiError, l2Normalise, type Embedder } from './types.js';
 
-export interface GeminiOptions {
+export interface GeminiEmbedderOptions {
   apiKey: string;
-  chatModel: string;
-  /** Used when the primary model is overloaded, rate-limited or unavailable (common on the free tier). */
-  fallbackChatModel?: string;
   embedModel: string;
   dimensions: number;
   embedTokensPerMinute: number;
@@ -63,7 +53,7 @@ export class GeminiEmbedder implements Embedder {
   private readonly ai: GoogleGenAI;
   private readonly budget: TokenBudget;
 
-  constructor(private readonly opts: GeminiOptions) {
+  constructor(private readonly opts: GeminiEmbedderOptions) {
     this.dimensions = opts.dimensions;
     this.ai = new GoogleGenAI({ apiKey: opts.apiKey });
     this.budget = new TokenBudget(opts.embedTokensPerMinute);
@@ -102,66 +92,5 @@ export class GeminiEmbedder implements Embedder {
   async embedQuery(text: string): Promise<number[]> {
     const [v] = await this.embed([text], 'RETRIEVAL_QUERY');
     return v!;
-  }
-}
-
-export class GeminiChatModel implements ChatModel {
-  private readonly ai: GoogleGenAI;
-
-  constructor(private readonly opts: GeminiOptions) {
-    this.ai = new GoogleGenAI({ apiKey: opts.apiKey });
-  }
-
-  async generateJson(req: JsonRequest): Promise<unknown> {
-    const models = [this.opts.chatModel, this.opts.fallbackChatModel].filter(
-      (m, i, all): m is string => Boolean(m) && all.indexOf(m) === i,
-    );
-    let lastError: unknown;
-    for (const [i, model] of models.entries()) {
-      const isLast = i === models.length - 1;
-      try {
-        // Try the primary briefly; the fallback gets the full retry budget.
-        return await this.generateJsonWith(model, req, isLast ? (this.opts.maxRetries ?? 3) : 1);
-      } catch (err) {
-        lastError = err;
-        if (!isLast)
-          logger.warn(
-            { model, err: (err as Error).message },
-            'falling back to the next Gemini model',
-          );
-      }
-    }
-    throw lastError;
-  }
-
-  private async generateJsonWith(
-    model: string,
-    req: JsonRequest,
-    maxRetries: number,
-  ): Promise<unknown> {
-    const res = await withRetry('generation', maxRetries, () =>
-      this.ai.models.generateContent({
-        model,
-        contents: req.prompt,
-        config: {
-          systemInstruction: req.system,
-          responseMimeType: 'application/json',
-          responseJsonSchema: req.schema,
-          // Thinking models spend output tokens on reasoning before answering, so leave headroom.
-          maxOutputTokens: (req.maxOutputTokens ?? 1024) + 2048,
-          temperature: 0.2,
-        },
-      }),
-    );
-    const text = res.text;
-    if (!text) {
-      const finish = res.candidates?.[0]?.finishReason;
-      throw new TransientAiError(`Gemini returned no text (finishReason=${finish ?? 'unknown'})`);
-    }
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new TransientAiError('Gemini returned malformed JSON');
-    }
   }
 }

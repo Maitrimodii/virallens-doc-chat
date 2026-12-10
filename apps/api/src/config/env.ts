@@ -5,6 +5,8 @@ import { z } from 'zod';
  * A missing or malformed value fails fast with a readable message instead of
  * surfacing later as an obscure runtime error.
  */
+const thinking = z.enum(['minimal', 'low', 'medium', 'high']);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().positive().default(4000),
@@ -15,8 +17,20 @@ const envSchema = z.object({
   AUTH_ACCOUNT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
 
   GEMINI_API_KEY: z.string().default(''),
-  GEMINI_CHAT_MODEL: z.string().default('gemini-3.6-flash'),
-  GEMINI_FALLBACK_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  /** Model ids were checked against the live models API; see docs/decisions.md before changing. */
+  GEMINI_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_CHAT_THINKING: thinking.default('minimal'),
+  GEMINI_FALLBACK_CHAT_MODEL: z.string().default('gemini-3.6-flash'),
+  GEMINI_FALLBACK_THINKING: thinking.default('minimal'),
+  /** Per-attempt timeout; a slow attempt falls through to retry/fallback. */
+  GEMINI_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  /** Overall limit for one generation across retries and fallback. */
+  GEMINI_DEADLINE_MS: z.coerce.number().int().positive().default(40_000),
+  /** Visible answer budget; thinking tokens count against it too, hence minimal thinking. */
+  ANSWER_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(256).default(2048),
+  /** Best vector similarity below this (and no keyword hit) means "nothing relevant": abstain without calling the model. */
+  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.62),
+  RETRIEVAL_TOP_K: z.coerce.number().int().min(1).max(20).default(8),
   GEMINI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
   EMBED_DIM: z.coerce.number().int().positive().default(768),
   /** Gemini free tier limits embedding tokens per minute; the embedder throttles itself to this. */

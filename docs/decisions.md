@@ -1,0 +1,75 @@
+# Decisions: Gemini generation
+
+Verified on 2026-12-10 against Google's live documentation (now hosted at aistudio.google.com/docs: models, thinking, deprecations, api-errors, troubleshooting, terms) and against the live models API with our free-tier key.
+
+## Models
+
+| Role     | Model                   | Thinking | Why                                                                                                                                                                                       |
+| -------- | ----------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Primary  | `gemini-3.5-flash-lite` | minimal  | Stable, no shutdown date, free on the free tier. Most available and fastest in every probe today (0.6–3.7 s, 0 thinking tokens). Google recommends it for new projects and document work. |
+| Fallback | `gemini-3.6-flash`      | minimal  | Stable, no shutdown date, free tier. A separate quota from the primary, so a 429 on one doesn't block the other.                                                                          |
+
+**Rejected:**
+
+- `gemini-2.5-flash`: deprecated, returns 404 for our key. It was the original default, picked from training data.
+- `gemini-3.5-flash` and `gemini-3.7-flash`: removed; their endpoints silently forward to other models.
+- `gemini-3.8-flash`: overloaded (503s), and it doesn't support minimal thinking.
+- `gemini-4-hydrogen`: overloaded (503s), and it rejects minimal thinking (400).
+- `gemini-4-carbon` and `gemini-4-neon`: not on the free tier.
+
+**Why lite is primary rather than 3.6-flash.** Quality was the same on every grounded probe: a table lookup, conflicting sources, an off-topic question and a prompt injection. Availability was not. In one session, 3.6-flash returned 504 after 29.5 s, then 503, then 429 on several calls. Lite answered almost every time. On the free tier, availability decides it. Both settings can be changed in `.env` (`GEMINI_CHAT_MODEL`, `GEMINI_FALLBACK_CHAT_MODEL`).
+
+## Thinking and token budget
+
+- On Gemini 3.x, thinking tokens **count against `maxOutputTokens`**. When the limit is reached during reasoning, the reply is cut off or empty, and the thinking tokens are still billed. Google's advice: lower the thinking level rather than shrink `maxOutputTokens`.
+- Measured on a grounded Q&A prompt with 8 sources:
+  - 3.6-flash at its default (**medium**) used 109–1,025 thinking tokens and took 4–20 s.
+  - At **minimal** it used 0 thinking tokens, took 1–4.5 s, and was equally correct. It flagged the source conflict and declined the unanswerable question.
+- Google's guidance agrees: "use minimal thinking for fact retrieval". Grounded Q&A is retrieval plus light synthesis over provided text.
+- **`ANSWER_MAX_OUTPUT_TOKENS=2048`.** Observed answers are 30–70 output tokens. The large margin means a long answer, or occasional thinking at "near-off" minimal, can't hit the limit in normal use. When it does hit (`finishReason: MAX_TOKENS`), the reply is rejected and the fallback is tried. A cut-off reply is never shown.
+- Summaries use a 1,024-token budget.
+- **No `temperature`.** Gemini 3.6+ ignores it, and Google says sending it will become a 400.
+
+## Failure handling
+
+| Signal                                                                       | Same-model retry                                                                     | Fallback                                | Shown to the user as                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------- | ----------------------------------------------------------- |
+| 429, 5xx, 408, network error, timeout                                        | yes, with exponential backoff and jitter (1 s × 2ⁿ); honours `retryDelay` up to 10 s | yes                                     | temporary error ("not a not-found result")                  |
+| 404 (retired or unknown model)                                               | no                                                                                   | yes                                     | configuration error if every model 404s                     |
+| 400 (invalid for this model, e.g. unsupported thinking level)                | no                                                                                   | yes, one try                            | configuration error                                         |
+| 401 / 403 (key problem)                                                      | no                                                                                   | no; every model would fail the same way | configuration error                                         |
+| `MAX_TOKENS`, empty text, other finish reason, invalid JSON, schema mismatch | no                                                                                   | yes                                     | temporary error                                             |
+| Invented or missing citation                                                 | no                                                                                   | yes                                     | "couldn't produce an answer I could back up with citations" |
+| `SAFETY`, `RECITATION`, `PROHIBITED_CONTENT`, blocked prompt                 | no                                                                                   | no                                      | "declined to answer"                                        |
+
+**Limits:**
+
+- The primary gets 1 retry and the fallback gets 2, so at most 5 calls.
+- Each attempt times out after 15 s (`GEMINI_TIMEOUT_MS`), and the whole answer after 40 s (`GEMINI_DEADLINE_MS`).
+- A same-model retry only happens if a full attempt still fits before the deadline. Otherwise the remaining time goes to the next model.
+- The SDK's built-in retry layer is explicitly disabled (`retryOptions: undefined`), so retries are counted in one place only.
+
+## Retrieval failure versus generation failure
+
+- **No relevant chunks** (no keyword match and no vector similarity ≥ `RETRIEVAL_MIN_SIMILARITY`): abstain **without calling Gemini**.
+- **The only model "no-answer"** is a reply that finished with `STOP`, passed the schema, and set `answerable: false`.
+- **Any embedder or model failure** is returned as `failed`, with a message that explicitly says it isn't a "not found" result.
+
+**Similarity floor of 0.62.** This comes from real `gemini-embedding-001` scores at 768 dimensions:
+
+| Question type                                         | Best similarity |
+| ----------------------------------------------------- | --------------- |
+| on-topic                                              | 0.69–0.74       |
+| related but not covered ("pension", "work from home") | 0.58–0.59       |
+| off-topic                                             | 0.49–0.51       |
+
+The floor sits above the "related" band. Those questions are answered by the model refusing anyway, so the floor mainly saves a call. Keyword matches skip the floor, so exact codes and numbers are never filtered out. To be re-checked with the evaluation set.
+
+## Validation
+
+- The reply schema is one zod schema. It's converted to JSON Schema for Gemini's `responseJsonSchema` (Gemini accepted it in live runs), and the same schema validates the reply. Gemini silently drops some constraints, so validating ourselves is required.
+- Citations: every `[n]` must be a source we actually sent (1…k), and an answer marked answerable must cite at least one source. A reply that fails either check goes to the fallback model and is never returned to the user.
+
+## Privacy note (free tier)
+
+Google's terms let free-tier ("Unpaid Services") prompts and responses be used to improve Google products, and human reviewers may read them. Google advises against sending confidential data. That conflicts with the "my documents are private" requirement. It's acceptable for a demo with test documents, and it's listed as the top risk in the README. The fix is a paid key; no code change is needed. In the EEA, Switzerland and the UK, the paid-service terms apply even to free use.

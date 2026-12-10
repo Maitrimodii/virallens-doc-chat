@@ -13,7 +13,7 @@ Be factual and neutral. Do not add information that is not in the text. Write in
 
 const resultSchema = z.object({
   summary: z.string().min(1),
-  suggestedQuestions: z.array(z.string().min(1)).default([]),
+  suggestedQuestions: z.array(z.string()),
 });
 
 export interface DocumentOverview {
@@ -45,20 +45,13 @@ export async function summarize(
     .join('\n\n');
 
   try {
-    const raw = await llm.generateJson({
+    const { data: parsed } = await llm.generateJson({
+      purpose: 'summary',
       system: SYSTEM,
       prompt,
-      maxOutputTokens: 600,
-      schema: {
-        type: 'object',
-        properties: {
-          summary: { type: 'string' },
-          suggestedQuestions: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['summary', 'suggestedQuestions'],
-      },
+      schema: resultSchema,
+      maxOutputTokens: 1024,
     });
-    const parsed = resultSchema.parse(raw);
     return {
       summary: parsed.summary.trim().slice(0, 1200),
       suggestedQuestions: parsed.suggestedQuestions
