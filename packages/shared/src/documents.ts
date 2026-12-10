@@ -1,4 +1,4 @@
-import type { VersionStatus } from './schemas.js';
+import type { VersionStatus } from './schemas';
 
 export type DocumentFormat = 'pdf' | 'docx' | 'txt' | 'md';
 

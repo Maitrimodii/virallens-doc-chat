@@ -64,6 +64,13 @@ These come from user requirements. Never break them to make something "work".
 - `appendExchange()` locks the cited documents `FOR SHARE`, so a document deleted mid-answer can't leave its snippet behind.
 - Gemini client (`ai/gemini-chat.ts`): retry, fallback and output rules are in `docs/decisions.md`. Model ids and thinking levels must be checked against the live models API before they're changed, and never sent with `temperature`.
 
+## Frontend (apps/web)
+
+- `(app)/layout.tsx` gates every signed-in page on the server: `SessionGate` calls the API's `/auth/me` with the `sid` cookie, inside `<Suspense>` (Cache Components requires a boundary around cookie reads). The API still enforces ownership on every request; the gate only avoids rendering an empty app.
+- Pages are client components that call `/api/*` through `lib/api.ts`. A 401 there does a full reload to `/login`.
+- Never render model or document text as HTML. `AnswerText` and `Snippet` turn citations, lists and Markdown tables into React elements.
+- `packages/shared` uses extensionless relative imports: Turbopack can't map `./x.js` to `x.ts`. The API keeps its `.js` suffixes.
+
 ## Conventions
 
 - ESM everywhere. API imports use `.js` suffixes.

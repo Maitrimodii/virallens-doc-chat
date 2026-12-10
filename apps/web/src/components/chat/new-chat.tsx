@@ -1,0 +1,70 @@
+'use client';
+
+import type { ConversationSummary } from '@virallens/shared';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { api } from '@/lib/api';
+import { Alert } from '@/components/ui';
+import { useChat } from './chat-context';
+import { Composer } from './composer';
+import { ScopePicker } from './scope-picker';
+
+export function NewChat() {
+  const router = useRouter();
+  const { documents, upsertConversation } = useChat();
+  const [draft, setDraft] = useState('');
+  const [scope, setScope] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function start(question: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const { conversation } = await api.post<{ conversation: ConversationSummary }>(
+        '/conversations',
+        { documentIds: scope },
+      );
+      upsertConversation(conversation);
+      router.push(`/chat/${conversation.id}?ask=${encodeURIComponent(question)}`);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const ready = documents?.filter((d) => d.currentVersion).length ?? null;
+
+  return (
+    <div className="flex h-full flex-col items-center justify-center px-4">
+      <div className="w-full max-w-2xl space-y-4">
+        <div className="text-center">
+          <h1 className="text-xl font-semibold tracking-tight">What do you want to know?</h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            Answers come only from your documents, with a citation for every claim. If the answer
+            isn&apos;t there, you&apos;ll be told.
+          </p>
+        </div>
+        {ready === 0 && (
+          <Alert tone="amber">
+            You don&apos;t have any ready documents yet.{' '}
+            <Link href="/documents" className="font-medium underline">
+              Upload one
+            </Link>{' '}
+            first.
+          </Alert>
+        )}
+        {error && <Alert>{error}</Alert>}
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onSubmit={(q) => void start(q)}
+          busy={busy}
+          autoFocus
+          footer={<ScopePicker value={scope} onChange={setScope} disabled={busy} />}
+        />
+      </div>
+    </div>
+  );
+}

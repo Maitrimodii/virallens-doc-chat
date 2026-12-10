@@ -1,3 +1,3 @@
-export * from './schemas.js';
-export * from './documents.js';
-export * from './chat.js';
+export * from './schemas';
+export * from './documents';
+export * from './chat';

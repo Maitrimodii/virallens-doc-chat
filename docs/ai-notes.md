@@ -74,3 +74,10 @@
 - **How it was caught:** the end-to-end run through Docker with real Gemini. After "What is the hotel cap in London?", the follow-up "And what about meals?" was rewritten to "What is the meal cap in London?". The policy only gives a general $65 daily allowance, so the model said the documents didn't contain the answer, even though it could see the $65. Replaying the turn locally showed the cause. In one run the model even wrote "they only specify a daily meal allowance of $65" while still marking the question unanswerable. "What is the hotel cap in Paris?" (where the general $180 rule applies) behaved the same way.
 - **Fix:** the reply is now `{answer, coverage: full | partial | none}`, with `answer` first so the model writes from the sources before judging. "partial" means answer with what the sources say, cite it, and state what's missing. Only "none" abstains. Citations are still required and checked, and a live re-check showed the planted "unlimited leave [7]" injection was still ignored.
 - **Lesson:** a yes/no "answerable" flag turns honest partial answers into misleading "not found" replies. Only real runs show it: every fake-model test passed.
+
+### 8. Shared package imports that the web bundler couldn't resolve (Milestone 6)
+
+- **What the AI did:** in Milestone 1 it wrote `packages/shared` with NodeNext-style `.js` suffixes (`export * from './schemas.js'`), copying the API's convention. Until the frontend existed, the web app only imported *types* from it, which are erased before bundling, so nothing ever resolved those paths.
+- **How it was caught:** the first frontend import of a runtime value (`SUPPORTED_EXTENSIONS`) broke the Docker build: Turbopack reported "Can't resolve './chat.js'". Typecheck passed, because TypeScript maps `.js` to `.ts`; Turbopack doesn't, and has no `extensionAlias` option.
+- **Fix:** extensionless imports in `packages/shared`. Every package uses `moduleResolution: Bundler`, and both consumers bundle it (tsup and Turbopack). The rule is now in CLAUDE.md.
+- **Lesson:** a passing typecheck doesn't prove the bundler agrees. Build the real artifact before calling a step done.
