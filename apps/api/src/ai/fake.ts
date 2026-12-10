@@ -1,0 +1,64 @@
+import { createHash } from 'node:crypto';
+import { l2Normalise, type ChatModel, type Embedder, type JsonRequest } from './types.js';
+
+const STOPWORDS = new Set(
+  'the a an of to and or in on for is are was be by with at as it this that from'.split(' '),
+);
+
+export function tokenize(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}$%.]+/gu) ?? [])
+    .map((t) => t.replace(/\.+$/, ''))
+    .filter((t) => t && !STOPWORDS.has(t));
+}
+
+/**
+ * Deterministic bag-of-words "embedding" (feature hashing). Texts that share words get
+ * similar vectors, so retrieval tests behave like real search without network calls.
+ */
+export class FakeEmbedder implements Embedder {
+  calls = 0;
+
+  constructor(readonly dimensions = 768) {}
+
+  vector(text: string): number[] {
+    const v = new Array<number>(this.dimensions).fill(0);
+    for (const token of tokenize(text)) {
+      const h = createHash('md5').update(token).digest();
+      const idx = h.readUInt32LE(0) % this.dimensions;
+      v[idx]! += h[4]! & 1 ? 1 : -1;
+    }
+    if (!v.some((x) => x !== 0)) v[0] = 1;
+    return l2Normalise(v);
+  }
+
+  async embedDocuments(texts: string[], onBatch?: () => Promise<void>): Promise<number[][]> {
+    this.calls++;
+    await onBatch?.();
+    return texts.map((t) => this.vector(t));
+  }
+
+  async embedQuery(text: string): Promise<number[]> {
+    this.calls++;
+    return this.vector(text);
+  }
+}
+
+/** Returns queued responses in order; records requests for assertions. */
+export class FakeChatModel implements ChatModel {
+  readonly requests: JsonRequest[] = [];
+  private readonly queue: (unknown | Error)[] = [];
+
+  respondWith(...responses: (unknown | Error)[]): this {
+    this.queue.push(...responses);
+    return this;
+  }
+
+  async generateJson(req: JsonRequest): Promise<unknown> {
+    this.requests.push(req);
+    const next = this.queue.length
+      ? this.queue.shift()
+      : { summary: 'A test document.', suggestedQuestions: [] };
+    if (next instanceof Error) throw next;
+    return next;
+  }
+}
