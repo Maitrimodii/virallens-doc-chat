@@ -210,7 +210,12 @@ export const messages = pgTable(
     reason: text('reason'),
     ...timestamps,
   },
-  (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
+  (t) => [
+    index('messages_conversation_idx').on(t.conversationId, t.createdAt),
+    // Deleting a document redacts the answers that cited it (citations @> [{documentId}]);
+    // without this, every delete scanned the whole messages table.
+    index('messages_citations_idx').using('gin', t.citations.op('jsonb_path_ops')),
+  ],
 );
 
 /**
