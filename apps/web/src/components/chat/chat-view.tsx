@@ -41,6 +41,9 @@ export function ChatView({ id }: { id: string }) {
       .get<{ conversation: ConversationDetail }>(`/conversations/${id}`)
       .then(({ conversation: { messages: msgs, ...summary } }) => {
         if (cancelled) return;
+        // Cache Components re-runs this when the page is shown again: a load that failed
+        // earlier (the API was restarting) must not keep showing its error once this succeeds.
+        setLoadError(null);
         setConversation(summary);
         setMessages(msgs);
       })
