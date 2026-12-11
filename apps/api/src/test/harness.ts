@@ -59,8 +59,8 @@ export function useTestApp(config: Partial<AppDeps['config']> = {}): TestContext
   });
 
   beforeEach(async () => {
-    // users cascades to everything user-owned.
-    await pool.query('TRUNCATE users CASCADE');
+    // users cascades to everything user-owned; pending file removals aren't user-owned.
+    await pool.query('TRUNCATE users, pending_file_deletions CASCADE');
     rmSync(storageDir, { recursive: true, force: true });
     mkdirSync(storageDir, { recursive: true });
     enqueued.length = 0;

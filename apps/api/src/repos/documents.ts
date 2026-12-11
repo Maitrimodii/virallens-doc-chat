@@ -9,6 +9,7 @@ import type {
 import type { Database } from '../db/client.js';
 import { documentVersions, documents } from '../db/schema.js';
 import { FORMAT_MIME } from '../documents/file-check.js';
+import { scheduleFileRemoval } from '../storage/removal.js';
 
 type VersionRow = typeof documentVersions.$inferSelect;
 type DocumentRow = typeof documents.$inferSelect;
@@ -190,7 +191,8 @@ export async function insertNextVersion(
  * - all versions, chunks and embeddings (FK cascade)
  * - quoted snippets in past chat messages (citations are kept as "source deleted")
  * - the document from any conversation's search scope
- * Returns the storage keys of the files the caller must now remove, or null if not found.
+ * - its stored files, which are scheduled for removal in the same transaction
+ * Returns the storage keys of the files the caller should now remove, or null if not found.
  */
 export async function deleteDocument(
   db: Database,
@@ -209,6 +211,10 @@ export async function deleteDocument(
       .select({ key: documentVersions.storageKey })
       .from(documentVersions)
       .where(and(eq(documentVersions.documentId, documentId), eq(documentVersions.userId, userId)));
+    await scheduleFileRemoval(
+      tx,
+      keys.map((k) => k.key),
+    );
 
     // Answers derived from this document go with it: text, citations, snippets and titles.
     await tx.execute(sql`

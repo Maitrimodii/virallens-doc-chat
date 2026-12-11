@@ -5,6 +5,7 @@ import type { DocumentDetail } from '@virallens/shared';
 import type { Database } from '../db/client.js';
 import type { IngestQueue } from '../ingest/queue.js';
 import type { Storage } from '../storage/index.js';
+import { removeFileNow, removeScheduledFiles } from '../storage/removal.js';
 import { HttpError, notFound } from '../http/errors.js';
 import { logger } from '../logger.js';
 import {
@@ -92,7 +93,7 @@ export async function createDocument(
       version,
     );
   } catch (err) {
-    await deps.storage.delete(version.storageKey);
+    await removeFileNow(deps.db, deps.storage, version.storageKey);
     throw err;
   }
   await enqueue(deps.queue, version.id);
@@ -112,11 +113,11 @@ export async function addVersion(
   try {
     result = await insertNextVersion(deps.db, userId, documentId, version);
   } catch (err) {
-    await deps.storage.delete(version.storageKey);
+    await removeFileNow(deps.db, deps.storage, version.storageKey);
     throw err;
   }
   if (!result.ok) {
-    await deps.storage.delete(version.storageKey);
+    await removeFileNow(deps.db, deps.storage, version.storageKey);
     if (result.reason === 'duplicate') {
       throw new HttpError(
         409,
@@ -136,10 +137,7 @@ export async function removeDocument(
 ): Promise<void> {
   const keys = await deleteDocument(deps.db, userId, documentId);
   if (!keys) throw notFound('Document not found');
-  // The database rows are already gone, so nothing can reference these files any more.
-  const results = await Promise.allSettled(keys.map((key) => deps.storage.delete(key)));
-  results.forEach((r, i) => {
-    if (r.status === 'rejected')
-      logger.error({ err: r.reason, key: keys[i] }, 'failed to delete stored file');
-  });
+  // The rows are gone and the files are scheduled for removal in the same transaction.
+  // Remove them now; any that fail are retried by the worker's sweep.
+  await removeScheduledFiles(deps.db, deps.storage, keys);
 }

@@ -212,3 +212,16 @@ export const messages = pgTable(
   },
   (t) => [index('messages_conversation_idx').on(t.conversationId, t.createdAt)],
 );
+
+/**
+ * Stored files whose database rows are gone but which may still be in storage. Keys are
+ * written in the same transaction that deletes the rows, so a failed removal or a crash
+ * right after the commit can't leave a file behind for good: the worker's sweep retries
+ * them. Storage keys only, and no user_id foreign key on purpose: a pending removal must
+ * outlive the rows it came from.
+ */
+export const pendingFileDeletions = pgTable('pending_file_deletions', {
+  storageKey: text('storage_key').primaryKey(),
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

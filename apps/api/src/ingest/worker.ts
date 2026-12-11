@@ -12,6 +12,7 @@ import {
   type PipelineDeps,
 } from './pipeline.js';
 import type { IngestQueue } from './queue.js';
+import { sweepScheduledFiles } from '../storage/removal.js';
 
 export interface WorkerOptions {
   /** Versions processed in parallel. Keep low on Gemini's free tier. */
@@ -56,18 +57,20 @@ export class IngestWorker implements IngestQueue {
 
   start(): void {
     this.stopping = false;
-    void this.recoverStale().catch((err) =>
-      logger.error({ err }, 'stale ingestion recovery failed'),
-    );
-    this.sweepTimer = setInterval(
-      () =>
-        void this.recoverStale().catch((err) =>
-          logger.error({ err }, 'stale ingestion recovery failed'),
-        ),
-      60_000,
-    );
+    void this.sweep();
+    this.sweepTimer = setInterval(() => void this.sweep(), 60_000);
     this.sweepTimer.unref();
     for (let i = 0; i < this.opts.concurrency; i++) this.loops.push(this.loop());
+  }
+
+  /** Periodic housekeeping: re-queue stale jobs, and retry file removals left over by deletes. */
+  private async sweep(): Promise<void> {
+    await this.recoverStale().catch((err) =>
+      logger.error({ err }, 'stale ingestion recovery failed'),
+    );
+    await sweepScheduledFiles(this.deps.db, this.deps.storage).catch((err) =>
+      logger.error({ err }, 'stored file removal sweep failed'),
+    );
   }
 
   async stop(): Promise<void> {
