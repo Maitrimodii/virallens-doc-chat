@@ -48,6 +48,7 @@ These come from user requirements. Never break them to make something "work".
 ## Ingestion (apps/api/src/ingest)
 
 - Flow: parsers produce format-neutral `Block`s (heading, paragraph, table), then `chunker.ts`, then the embedder, then chunks are stored, then the summary, then `activate()`.
+- Parsing runs on worker threads (`parsers/in-worker.ts`, a small pool of reusable workers with a heap cap and a timeout), so a big PDF never blocks the API's event loop. A new parser dependency must load inside `parse-worker.ts`; tsup builds it as a second entry, `dist/parse-worker.js`.
 - **No separate job table.** A `document_versions` row with status `queued` is the job. `worker.ts` claims it with `FOR UPDATE SKIP LOCKED`, heart-beats `locked_at`, and re-queues stale jobs.
 - Errors: throw `PermanentIngestError` (with a plain-language message, which users see) for anything a retry can't fix. Anything else is retried with backoff up to `maxAttempts`, then gets a generic message. Never put internal error text in `document_versions.error`.
 - `activate()` only moves `current_version_id` forward (by version number), in one transaction.

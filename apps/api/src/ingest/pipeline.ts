@@ -5,7 +5,7 @@ import { chunks as chunksTable, documentVersions, documents } from '../db/schema
 import type { Storage } from '../storage/index.js';
 import { PermanentIngestError } from './blocks.js';
 import { chunkBlocks, type Chunk } from './chunker.js';
-import { parseDocument } from './parsers/index.js';
+import { parseInWorker } from './parsers/in-worker.js';
 import { summarize } from './summarize.js';
 
 export interface PipelineDeps {
@@ -125,7 +125,7 @@ export async function ingestVersion(deps: PipelineDeps, lease: Lease): Promise<b
   return activate(db, version.documentId, lease, version.versionNo, overview);
 }
 
-/** Reads and parses the stored file. Both are deterministic: a retry can't fix a failure. */
+/** Reads and parses the stored file. A file that can't be parsed won't parse on a retry either. */
 async function parseStored(deps: PipelineDeps, storageKey: string, mimeType: string) {
   let data: Buffer;
   try {
@@ -136,14 +136,9 @@ async function parseStored(deps: PipelineDeps, storageKey: string, mimeType: str
     }
     throw err; // storage may be briefly unavailable: worth a retry
   }
-  try {
-    return await parseDocument(mimeType, data);
-  } catch (err) {
-    if (err instanceof PermanentIngestError) throw err;
-    throw new PermanentIngestError(
-      "This file couldn't be read. It may be damaged; try re-saving or exporting it again.",
-    );
-  }
+  // Off the main thread: a big PDF would otherwise stall every request while it's parsed.
+  // Unreadable, too slow or too big files come back as PermanentIngestError.
+  return parseInWorker(mimeType, data);
 }
 
 /**

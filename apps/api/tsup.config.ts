@@ -1,7 +1,11 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // The parse worker is its own entry: in-worker.ts starts it from dist/parse-worker.js.
+  entry: {
+    index: 'src/index.ts',
+    'parse-worker': 'src/ingest/parsers/parse-worker.ts',
+  },
   format: ['esm'],
   target: 'node22',
   platform: 'node',
