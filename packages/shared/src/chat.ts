@@ -62,6 +62,8 @@ export interface CitationInfo {
   section: string | null;
   /** Null once the source document has been deleted. */
   snippet: string | null;
+  /** Excerpts of the source, checked to appear in it word for word, that the answer relied on. Empty once deleted. */
+  quotes: string[];
   /** The source document was deleted after this answer was given. */
   deleted: boolean;
   /** The cited version is no longer the document's current version. */

@@ -16,7 +16,8 @@ import { retrieve, type RetrievedChunk } from '../retrieval/retrieve.js';
  * Question → retrieval → (maybe) generation → validated, cited answer.
  *
  * Three outcomes, kept strictly apart:
- * - answered:  a STOP-finished, schema-valid reply whose every [n] is a retrieved source.
+ * - answered:  a STOP-finished, schema-valid reply whose every [n] is a retrieved source
+ *              backed by a quote that really appears in that source.
  * - abstained: retrieval found nothing relevant (the model is NOT called), or a valid
  *              reply says the sources don't contain the answer.
  * - failed:    the embedder or model failed. Never reported as "not found": the user is
@@ -77,6 +78,8 @@ Rules:
   - "partial" when they answer it only in part, or only in general terms (e.g. a general rule where the question names a specific case). Answer with what they say, cite it, and state plainly what they don't cover. Never fill the gap yourself.
   - "none" only when the sources contain nothing that helps answer the question. Then "answer" is a one-sentence note of what is missing, with no citations.
 - Cite every factual claim with the id of the source it came from, in square brackets, e.g. [2] or [1][3]. Only cite ids that appear in the sources.
+- For every source you cite, add at least one entry to "quotes": its id and a short excerpt copied word for word from that source that supports what you cite it for, including the key numbers, dates or names. Copy one continuous passage; don't paraphrase, shorten words or join text from different places. Quotes are checked against the sources, and an answer whose quotes don't match is discarded. For a table row, copy the cells in order.
+- When coverage is "none", "quotes" is empty.
 - Copy numbers, dates, amounts and names exactly as written in the sources.
 - If sources disagree, say so and cite each of them. Prefer neither silently.
 - Be concise and direct. Answer in the language of the question.`;
@@ -84,9 +87,14 @@ Rules:
 const replySchema = z.object({
   // The answer comes first so the model writes from the sources before judging coverage.
   answer: z.string(),
+  quotes: z.array(z.object({ source: z.number().int(), quote: z.string() })),
   coverage: z.enum(['full', 'partial', 'none']),
 });
 type Reply = z.infer<typeof replySchema>;
+type Quote = Reply['quotes'][number];
+
+/** The longest quote kept on a citation; a longer verified quote is cut, not rejected. */
+const MAX_QUOTE_CHARS = 500;
 
 const CITATION = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 
@@ -135,11 +143,53 @@ export function citedIds(answer: string): number[] {
 }
 
 /**
- * Rejects replies we can't stand behind: an answer must cite at least one source, and
- * every id it cites must be one of the sources we actually sent.
+ * Text compared case- and layout-insensitively: Unicode forms, curly quotes, dash variants,
+ * Markdown emphasis, table pipes and whitespace don't count as differences. Words,
+ * numbers and their punctuation do.
  */
-export function validateCitations(reply: Reply, sourceCount: number): void {
+export function normaliseForMatch(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
+    .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[|*`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The parts of a quote to look for: split at ellipses, edges trimmed of quote marks and end punctuation. */
+function quoteParts(quote: string): string[] {
+  return normaliseForMatch(quote)
+    .split(/\s*(?:\.{3}|\u2026)\s*/)
+    .map((p) => p.replace(/^["'\s]+|["'\s.,;:]+$/g, ''))
+    .filter(Boolean);
+}
+
+/** Does every part of the quote appear, in order, in the source text? */
+export function quoteFound(quote: string, source: string): boolean {
+  const parts = quoteParts(quote);
+  if (parts.length === 0) return false;
+  const haystack = normaliseForMatch(source);
+  let from = 0;
+  for (const part of parts) {
+    const at = haystack.indexOf(part, from);
+    if (at < 0) return false;
+    from = at + part.length;
+  }
+  return true;
+}
+
+/**
+ * Rejects replies we can't stand behind: an answer must cite at least one source, every id
+ * it cites must be one of the sources we actually sent, and every cited source must be
+ * backed by a quote that really appears in it. `sources` is the text of each source as the
+ * model saw it, in id order.
+ */
+export function validateCitations(reply: Reply, sources: readonly string[]): void {
   if (reply.coverage === 'none') return;
+  const sourceCount = sources.length;
   if (!reply.answer.trim())
     throw new GenerationError('invalid_schema', 'answer is empty but coverage is not none');
   const malformed = malformedCitations(reply.answer);
@@ -153,9 +203,38 @@ export function validateCitations(reply: Reply, sourceCount: number): void {
       `cited unknown source ids: ${invalid.join(', ')}`,
     );
   if (ids.length === 0) throw new GenerationError('invalid_citations', 'answer has no citations');
+
+  // A quote that isn't in its source is an invented one, even if other quotes are fine.
+  // Errors give ids and counts only: quotes are document content and must not be logged.
+  const unmatched = reply.quotes.filter(
+    (q) =>
+      !Number.isInteger(q.source) ||
+      !sources[q.source - 1] ||
+      !quoteFound(q.quote, sources[q.source - 1]!),
+  );
+  if (unmatched.length)
+    throw new GenerationError(
+      'invalid_citations',
+      `quotes not found in their source: ${unmatched.map((q) => q.source).join(', ')}`,
+    );
+  const unquoted = ids.filter((n) => !reply.quotes.some((q) => q.source === n));
+  if (unquoted.length)
+    throw new GenerationError(
+      'invalid_citations',
+      `cited sources without a supporting quote: ${unquoted.join(', ')}`,
+    );
 }
 
 const escapeAttr = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * A source's text exactly as the model sees it. Quotes are checked against this.
+ * Document text must not be able to end <source> or <sources> and pose as instructions,
+ * and footnote markers in the document ("as shown in [3]") would read as our source ids.
+ */
+export function sourceBody(c: RetrievedChunk): string {
+  return neutraliseTags(c.content, ['source']).replace(/\[(\d+)\]/g, '($1)');
+}
 
 export function buildPrompt(question: string, chunks: RetrievedChunk[]): string {
   const sources = chunks
@@ -171,18 +250,18 @@ export function buildPrompt(question: string, chunks: RetrievedChunk[]): string 
       ]
         .filter(Boolean)
         .join(' ');
-      // Document text must not be able to end <source> or <sources> and pose as instructions.
-      // Footnote markers in the document ("as shown in [3]") would read as our source ids.
-      const body = neutraliseTags(c.content, ['source']).replace(/\[(\d+)\]/g, '($1)');
-      return `<source ${attrs}>\n${body}\n</source>`;
+      return `<source ${attrs}>\n${sourceBody(c)}\n</source>`;
     })
     .join('\n');
   return `<sources>\n${sources}\n</sources>\n\nQuestion: ${question}`;
 }
 
-function toCitations(answer: string, chunks: RetrievedChunk[]): Citation[] {
+function toCitations(answer: string, quotes: Quote[], chunks: RetrievedChunk[]): Citation[] {
   return citedIds(answer).map((n) => {
     const c = chunks[n - 1]!;
+    const own = quotes
+      .filter((q) => q.source === n)
+      .map((q) => q.quote.trim().slice(0, MAX_QUOTE_CHARS));
     return {
       n,
       chunkId: c.chunkId,
@@ -193,6 +272,7 @@ function toCitations(answer: string, chunks: RetrievedChunk[]): Citation[] {
       page: c.pageStart,
       section: c.sectionPath,
       snippet: c.content.slice(0, 1500),
+      quotes: [...new Set(own)],
     };
   });
 }
@@ -278,6 +358,7 @@ export async function generateAnswer(
   chunks: RetrievedChunk[],
   maxOutputTokens: number,
 ): Promise<AnswerResult> {
+  const bodies = chunks.map(sourceBody);
   try {
     const { data, meta } = await llm.generateJson({
       purpose: 'answer',
@@ -286,7 +367,7 @@ export async function generateAnswer(
       schema: replySchema,
       maxOutputTokens,
       validate: (reply) =>
-        validateCitations({ ...reply, answer: normaliseCitations(reply.answer) }, chunks.length),
+        validateCitations({ ...reply, answer: normaliseCitations(reply.answer) }, bodies),
     });
     const answer = normaliseCitations(data.answer);
     if (data.coverage === 'none') {
@@ -300,7 +381,7 @@ export async function generateAnswer(
     return {
       kind: 'answered',
       answer: answer.trim(),
-      citations: toCitations(answer, chunks),
+      citations: toCitations(answer, data.quotes, chunks),
       meta,
     };
   } catch (err) {

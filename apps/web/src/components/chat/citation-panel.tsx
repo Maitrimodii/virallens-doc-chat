@@ -72,6 +72,24 @@ export function CitationPanel({
         ) : (
           <>
             {where.length > 0 && <p className="text-xs text-zinc-500">{where.join(' · ')}</p>}
+            {citation.quotes.length > 0 && (
+              <section className="space-y-2">
+                <h3 className="text-xs font-semibold text-zinc-500">
+                  Quoted in the answer, checked word for word against the source
+                </h3>
+                <ul className="space-y-2">
+                  {citation.quotes.map((q) => (
+                    <li
+                      key={q}
+                      className="rounded-md bg-indigo-50 px-3 py-2 text-zinc-900 dark:bg-indigo-950/50 dark:text-zinc-100"
+                    >
+                      “{q}”
+                    </li>
+                  ))}
+                </ul>
+                <h3 className="pt-2 text-xs font-semibold text-zinc-500">Full passage</h3>
+              </section>
+            )}
             <blockquote className="border-l-2 border-indigo-300 pl-3 text-zinc-800 dark:border-indigo-700 dark:text-zinc-200">
               <Snippet text={citation.snippet ?? ''} />
             </blockquote>

@@ -227,6 +227,7 @@ describe('deleting documents', () => {
       page: 1,
       section: null,
       snippet,
+      quotes: [snippet],
     });
     await ctx.db.insert(messages).values({
       conversationId: conv!.id,
@@ -256,7 +257,10 @@ describe('deleting documents', () => {
     // The answer was derived from the deleted document, so it goes too.
     const [msg, other] = await ctx.db.select().from(messages).orderBy(messages.content);
     expect(other).toMatchObject({ content: 'unrelated answer [1]', reason: null });
-    expect(other!.citations[0]).toMatchObject({ snippet: 'kept snippet' });
+    expect(other!.citations[0]).toMatchObject({
+      snippet: 'kept snippet',
+      quotes: ['kept snippet'],
+    });
     expect(msg).toMatchObject({
       content: SOURCE_DELETED_ANSWER,
       reason: 'source_deleted',

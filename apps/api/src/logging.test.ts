@@ -44,7 +44,11 @@ describe('logs', () => {
     }
 
     const conv = (await agent.post('/conversations').send({}).expect(201)).body.conversation.id;
-    ctx.llm.respondWith({ answer: 'The vault code is ZEBRA-QUOKKA-4471 [1].', coverage: 'full' });
+    ctx.llm.respondWith({
+      answer: 'The vault code is ZEBRA-QUOKKA-4471 [1].',
+      coverage: 'full',
+      quotes: [{ source: 1, quote: secret }],
+    });
     const res = await agent
       .post(`/conversations/${conv}/messages`)
       .send({ content: 'What is the vault code, question-marker-91c2?' })
@@ -53,7 +57,11 @@ describe('logs', () => {
     // A follow-up exercises the rewrite prompt too.
     ctx.llm.respondWith(
       { question: 'Is the vault code confidential, followup-marker-5d0e?' },
-      { answer: 'Yes, it is confidential [1].', coverage: 'full' },
+      {
+        answer: 'Yes, it is confidential [1].',
+        coverage: 'full',
+        quotes: [{ source: 1, quote: 'it is confidential' }],
+      },
     );
     await agent
       .post(`/conversations/${conv}/messages`)

@@ -183,6 +183,8 @@ export interface Citation {
   section: string | null;
   /** Set to null when the source document is deleted. */
   snippet: string | null;
+  /** Verified excerpts the answer relied on. Absent on answers from before quotes were checked. */
+  quotes?: string[];
   deleted?: boolean;
 }
 

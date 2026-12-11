@@ -17,6 +17,7 @@ import {
   answerQuestion,
   citedIds,
   normaliseCitations,
+  quoteFound,
   validateCitations,
   type AnswerResult,
 } from './answer.js';
@@ -86,6 +87,7 @@ describe('answering with citations', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'The monthly rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'monthly rent is $1,200, payable' }],
     });
 
     const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'answered');
@@ -99,6 +101,7 @@ describe('answering with citations', () => {
       section: 'Lease › Rent',
     });
     expect(res.citations[0]!.snippet).toContain('$1,200');
+    expect(res.citations[0]!.quotes).toEqual(['monthly rent is $1,200, payable']);
 
     const req = llm.requests[0]!;
     expect(req.purpose).toBe('answer');
@@ -140,6 +143,7 @@ describe('answering with citations', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'none',
       answer: 'No deposit amount is stated.',
+      quotes: [],
     });
     const res = expectKind(await ask(user.id, 'How much is the rent deposit?', llm), 'abstained');
     expect(res.reason).toBe('not_in_sources');
@@ -155,6 +159,7 @@ describe('citation validation', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'Rent is $1,200 [1], due monthly [9].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
     });
     const res = expectKind(await ask(user.id, 'What is the rent?', llm), 'failed');
     expect(res.reason).toBe('unverifiable');
@@ -165,7 +170,11 @@ describe('citation validation', () => {
     const { agent, user } = await signUp(ctx.app, 'nocite@example.com');
     await upload(agent, LEASE, 'lease.md');
     await ingestAll();
-    const llm = new FakeChatModel().respondWith({ coverage: 'full', answer: 'Rent is $1,200.' });
+    const llm = new FakeChatModel().respondWith({
+      coverage: 'full',
+      answer: 'Rent is $1,200.',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
+    });
     expect(expectKind(await ask(user.id, 'What is the rent?', llm), 'failed').reason).toBe(
       'unverifiable',
     );
@@ -184,9 +193,10 @@ describe('citation validation', () => {
           },
         ],
       });
+    const rent = { coverage: 'full', quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }] };
     const script: Record<string, GenerateContentResponse[]> = {
-      primary: [json({ coverage: 'full', answer: 'Rent is $1,200 [7].' })],
-      fallback: [json({ coverage: 'full', answer: 'Rent is $1,200 [1].' })],
+      primary: [json({ ...rent, answer: 'Rent is $1,200 [7].' })],
+      fallback: [json({ ...rent, answer: 'Rent is $1,200 [1].' })],
     };
     const llm = new GeminiChatModel({
       models: [
@@ -201,16 +211,22 @@ describe('citation validation', () => {
     expect(res.citations.map((c) => c.n)).toEqual([1]);
   });
 
+  // Three sources, each quotable by its own text.
+  const SOURCES = ['Alpha text.', 'Bravo text.', 'Charlie text.'];
+  const quoting = (answer: string, ...ids: number[]) => ({
+    coverage: 'full' as const,
+    answer,
+    quotes: ids.map((n) => ({ source: n, quote: SOURCES[n - 1]! })),
+  });
+
   it('parses citation formats and validates ranges', () => {
     expect(citedIds('A [1]. B [2][3]. C [1, 4]. Not a cite: [x], [2-3].')).toEqual([1, 2, 3, 4]);
-    expect(() => validateCitations({ coverage: 'full', answer: 'x [3]' }, 3)).not.toThrow();
-    expect(() => validateCitations({ coverage: 'full', answer: 'x [0]' }, 3)).toThrow(
-      GenerationError,
-    );
-    expect(() => validateCitations({ coverage: 'full', answer: 'x [4]' }, 3)).toThrow(
-      /unknown source ids: 4/,
-    );
-    expect(() => validateCitations({ coverage: 'none', answer: 'missing' }, 3)).not.toThrow();
+    expect(() => validateCitations(quoting('x [3]', 3), SOURCES)).not.toThrow();
+    expect(() => validateCitations(quoting('x [0]'), SOURCES)).toThrow(GenerationError);
+    expect(() => validateCitations(quoting('x [4]'), SOURCES)).toThrow(/unknown source ids: 4/);
+    expect(() =>
+      validateCitations({ coverage: 'none', answer: 'missing', quotes: [] }, SOURCES),
+    ).not.toThrow();
   });
 
   it('normalises other citation forms so they are validated too', () => {
@@ -220,14 +236,95 @@ describe('citation validation', () => {
     // Not citations, or not safely expandable: left for validation to judge.
     expect(normaliseCitations('[x] [1-100] [3-1]')).toBe('[x] [1-100] [3-1]');
     // An invented range is now caught (before, "[2-9]" wasn't seen as a citation at all).
-    const ranged = {
-      coverage: 'full' as const,
-      answer: normaliseCitations('Rent [1]. Fees [2-9].'),
-    };
-    expect(() => validateCitations(ranged, 3)).toThrow(/unknown source ids: 4, 5, 6, 7, 8, 9/);
-    expect(() =>
-      validateCitations({ coverage: 'full', answer: 'Rent [1]. Fees [p. 4].' }, 3),
-    ).toThrow(/malformed citations: \[p. 4\]/);
+    const ranged = quoting(normaliseCitations('Rent [1]. Fees [2-9].'), 1);
+    expect(() => validateCitations(ranged, SOURCES)).toThrow(
+      /unknown source ids: 4, 5, 6, 7, 8, 9/,
+    );
+    expect(() => validateCitations(quoting('Rent [1]. Fees [p. 4].', 1), SOURCES)).toThrow(
+      /malformed citations: \[p. 4\]/,
+    );
+  });
+});
+
+describe('quote checking', () => {
+  const TABLE = [
+    '| Years of service | Annual leave | Carry-over cap |',
+    '| --- | --- | --- |',
+    '| 0–2 | 20 days | 5 days |',
+    '| 3–5 | 25 days | 8 days |',
+  ].join('\n');
+  const PROSE = 'Expense claims must be submitted within 30 days of the purchase.';
+  const reply = (answer: string, ...quotes: [number, string][]) => ({
+    coverage: 'full' as const,
+    answer,
+    quotes: quotes.map(([source, quote]) => ({ source, quote })),
+  });
+  const check = (r: ReturnType<typeof reply>) => () => validateCitations(r, [TABLE, PROSE]);
+
+  it('accepts quotes that differ from the source only in case, spacing, quotes, dashes and table pipes', () => {
+    expect(quoteFound('3-5 | 25 days | 8 days', TABLE)).toBe(true);
+    expect(quoteFound('3–5   25 days 8 days', TABLE)).toBe(true);
+    expect(quoteFound('"Expense claims must be submitted within 30 days."', PROSE)).toBe(true);
+    expect(quoteFound('EXPENSE CLAIMS must be **submitted** within 30 days', PROSE)).toBe(true);
+    expect(quoteFound('Expense claims … within 30 days', PROSE)).toBe(true);
+  });
+
+  it('rejects quotes with a changed number, a paraphrase, or parts out of order', () => {
+    expect(quoteFound('3–5 | 25 days | 10 days', TABLE)).toBe(false);
+    expect(quoteFound('within 60 days of the purchase', PROSE)).toBe(false);
+    expect(quoteFound('claims have to be sent within 30 days', PROSE)).toBe(false);
+    expect(quoteFound('of the purchase ... Expense claims', PROSE)).toBe(false);
+    expect(quoteFound('...', PROSE)).toBe(false);
+    expect(quoteFound('', PROSE)).toBe(false);
+  });
+
+  it('a valid [n] with an invented quote is rejected', () => {
+    // The failure the id check alone let through: right source number, wrong figure.
+    const r = reply('Claims are due within 60 days [2].', [2, 'within 60 days of the purchase']);
+    expect(check(r)).toThrow(/quotes not found in their source: 2/);
+  });
+
+  it('a real quote attributed to the wrong source is rejected', () => {
+    const r = reply('Claims are due within 30 days [1].', [1, 'within 30 days of the purchase']);
+    expect(check(r)).toThrow(/quotes not found in their source: 1/);
+  });
+
+  it('every cited source needs its own quote', () => {
+    const r = reply('Leave is 25 days [1]; claims within 30 days [2].', [1, '25 days']);
+    expect(check(r)).toThrow(/without a supporting quote: 2/);
+  });
+
+  it('a quote for a source id that was never sent is rejected', () => {
+    const r = reply('Leave is 25 days [1].', [1, '25 days'], [7, 'anything']);
+    expect(check(r)).toThrow(/quotes not found in their source: 7/);
+  });
+
+  it('rejection messages carry ids, never the quoted text', () => {
+    const r = reply('x [2].', [2, 'secret-marker-77ab']);
+    expect(check(r)).toThrow(GenerationError);
+    expect(check(r)).not.toThrow(/secret-marker/);
+  });
+
+  it('accepts a fully quoted answer', () => {
+    const r = reply(
+      'Leave is 25 days [1]; claims within 30 days [2].',
+      [1, '| 3–5 | 25 days |'],
+      [2, 'submitted within 30 days of the purchase'],
+    );
+    expect(check(r)).not.toThrow();
+  });
+
+  it('end to end: an invented quote with a real source number is not shown', async () => {
+    const { agent, user } = await signUp(ctx.app, 'badquote@example.com');
+    await upload(agent, LEASE, 'lease.md');
+    await ingestAll();
+    const llm = new FakeChatModel().respondWith({
+      coverage: 'full',
+      answer: 'The monthly rent is $1,500 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,500' }],
+    });
+    const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'failed');
+    expect(res.reason).toBe('unverifiable');
   });
 });
 
@@ -297,6 +394,7 @@ describe('retrieval boundaries', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'The rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
     });
     const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'answered');
     expect(promptOf(llm)).toContain('$1,200');
@@ -315,6 +413,7 @@ describe('retrieval boundaries', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'The rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
     });
     await ask(a.user.id, 'What is the monthly rent?', llm);
     expect(promptOf(llm)).toContain('$1,200');
@@ -329,6 +428,7 @@ describe('retrieval boundaries', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'The garage rent is $150 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent for the garage is $150' }],
     });
     await ask(user.id, 'What is the monthly rent?', llm, { documentIds: [other] });
     expect(promptOf(llm)).toContain('$150');
@@ -347,6 +447,7 @@ describe('retrieval boundaries', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'The rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
     });
     await ask(user.id, 'What is the monthly rent?', llm);
     const prompt = promptOf(llm);
@@ -359,7 +460,11 @@ describe('retrieval boundaries', () => {
     const { agent, user } = await signUp(ctx.app, 'footnote@example.com');
     await upload(agent, 'The monthly rent is $1,200, as agreed in [3].', 'lease.txt');
     await ingestAll();
-    const llm = new FakeChatModel().respondWith({ coverage: 'full', answer: 'It is $1,200 [1].' });
+    const llm = new FakeChatModel().respondWith({
+      coverage: 'full',
+      answer: 'It is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'rent is $1,200, as agreed in (3)' }],
+    });
     await ask(user.id, 'What is the monthly rent?', llm);
     const prompt = promptOf(llm);
     expect(prompt).toContain('as agreed in (3)');
@@ -377,6 +482,7 @@ describe('retrieval boundaries', () => {
     const llm = new FakeChatModel().respondWith({
       coverage: 'full',
       answer: 'The rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
     });
     await ask(user.id, 'What is the monthly rent?', llm);
     const prompt = promptOf(llm);

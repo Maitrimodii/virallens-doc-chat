@@ -38,6 +38,7 @@ function toCitationInfo(c: Citation, currentVersions: Map<string, string | null>
     page: c.page,
     section: c.section,
     snippet: deleted ? null : c.snippet,
+    quotes: deleted ? [] : (c.quotes ?? []),
     deleted,
     superseded: !deleted && currentVersions.get(c.documentId) !== c.versionId,
   };
