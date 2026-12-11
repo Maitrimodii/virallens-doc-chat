@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { Alert, Button } from '@/components/ui';
@@ -17,7 +17,6 @@ const inputClass =
   'mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm shadow-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950';
 
 export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
-  const router = useRouter();
   const next = safeNext(useSearchParams().get('next'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,8 +30,10 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
     setBusy(true);
     try {
       await api.post(isSignup ? '/auth/signup' : '/auth/login', { email, password });
-      router.replace(next);
-      router.refresh();
+      // A full page load, not a client navigation: Cache Components would keep this form
+      // mounted (hidden) with the password in it, and show it again, still busy, on sign-out.
+      setPassword('');
+      window.location.assign(next);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

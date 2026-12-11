@@ -3,7 +3,7 @@
 import type { ConversationSummary } from '@virallens/shared';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { startTransition, useState } from 'react';
 import { api } from '@/lib/api';
 import { Alert } from '@/components/ui';
 import { useChat } from './chat-context';
@@ -27,7 +27,14 @@ export function NewChat() {
         { documentIds: scope },
       );
       upsertConversation(conversation);
-      router.push(`/chat/${conversation.id}?ask=${encodeURIComponent(question)}`);
+      // Cache Components keeps this page mounted (hidden) after navigating away: reset it in
+      // the same transition, so "New chat" comes back empty rather than busy with the old question.
+      startTransition(() => {
+        router.push(`/chat/${conversation.id}?ask=${encodeURIComponent(question)}`);
+        setBusy(false);
+        setDraft('');
+        setScope(null);
+      });
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

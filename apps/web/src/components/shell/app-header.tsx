@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { cx } from '@/components/ui';
@@ -14,14 +14,24 @@ const NAV = [
 
 export function UserMenu() {
   const user = useUser();
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   async function logout() {
     setBusy(true);
-    await api.post('/auth/logout').catch(() => undefined);
-    router.replace('/login');
-    router.refresh();
+    setFailed(false);
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // The session is still valid: say so rather than pretend the user is signed out.
+      setFailed(true);
+      setBusy(false);
+      return;
+    }
+    // A full page load drops every page Cache Components kept mounted, so nothing of this
+    // user's documents or chats stays in memory for whoever signs in next.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full load on purpose
+    window.location.assign('/login');
   }
 
   return (
@@ -29,6 +39,11 @@ export function UserMenu() {
       <span className="hidden max-w-48 truncate text-zinc-500 sm:inline" title={user.email}>
         {user.email}
       </span>
+      {failed && (
+        <span role="alert" className="text-red-600 dark:text-red-400">
+          Couldn&apos;t sign out. Try again.
+        </span>
+      )}
       <button
         type="button"
         onClick={logout}
