@@ -20,19 +20,33 @@ describe('per-IP auth rate limiting', () => {
 describe('per-account sign-in rate limiting', () => {
   const ctx = useTestApp({ accountRateLimit: 3 });
 
-  it('locks out an account after repeated failures even when the IP changes', async () => {
-    await signUp(ctx.app, 'target@example.com', 'right password');
-    const attempt = (ip: string, password: string) =>
-      request(ctx.app)
-        .post('/auth/login')
-        .set('x-forwarded-for', ip)
-        .send({ email: 'TARGET@example.com', password });
+  const attempt = (ip: string, password: string, email = 'TARGET@example.com') =>
+    request(ctx.app).post('/auth/login').set('x-forwarded-for', ip).send({ email, password });
 
+  it('stops repeated failures for an account from one address', async () => {
+    await signUp(ctx.app, 'target@example.com', 'right password');
     for (let i = 0; i < 3; i++)
-      expect((await attempt(`10.0.0.${i}`, 'wrong password')).status).toBe(401);
-    expect((await attempt('10.0.0.99', 'wrong password')).status).toBe(429);
-    // Even the right password is refused while the account is cooling down.
-    expect((await attempt('10.0.0.100', 'right password')).status).toBe(429);
+      expect((await attempt('10.0.0.1', 'wrong password')).status).toBe(401);
+    expect((await attempt('10.0.0.1', 'wrong password')).status).toBe(429);
+    expect((await attempt('10.0.0.1', 'right password')).status).toBe(429);
+  });
+
+  it("doesn't let someone else's failures lock the owner out", async () => {
+    await signUp(ctx.app, 'owner@example.com', 'right password');
+    for (let i = 0; i < 4; i++) await attempt('10.0.0.1', 'wrong password', 'owner@example.com');
+    // Before: the account was locked for everyone, the owner included.
+    expect((await attempt('192.168.1.5', 'right password', 'owner@example.com')).status).toBe(200);
+  });
+
+  it('still caps guessing spread across many addresses', async () => {
+    // Its own account: the limiters' counts outlive each test's database reset.
+    await signUp(ctx.app, 'spread@example.com', 'right password');
+    // 3 per address is allowed; 10× that per account in total.
+    for (let i = 0; i < 30; i++)
+      expect((await attempt(`10.0.${i}.1`, 'wrong password', 'spread@example.com')).status).toBe(
+        401,
+      );
+    expect((await attempt('10.0.99.1', 'wrong password', 'spread@example.com')).status).toBe(429);
   });
 
   it('does not count successful sign-ins', async () => {

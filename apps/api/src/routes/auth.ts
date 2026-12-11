@@ -18,9 +18,14 @@ export interface AuthRouterOptions {
   cookieSecure: boolean;
   /** Max sign-in/sign-up attempts per IP per 15 minutes. */
   authRateLimit: number;
-  /** Max sign-in attempts per email per 15 minutes (holds even if IPs are spoofed or rotated). */
+  /**
+   * Max failed sign-ins per account from one IP per 15 minutes. From all IPs together the
+   * limit is ACCOUNT_WIDE_FACTOR times higher.
+   */
   accountRateLimit: number;
 }
+
+const ACCOUNT_WIDE_FACTOR = 10;
 
 export function authRouter(db: Database, opts: AuthRouterOptions): Router {
   const router = Router();
@@ -32,19 +37,27 @@ export function authRouter(db: Database, opts: AuthRouterOptions): Router {
     message: { error: 'Too many attempts. Please wait a few minutes and try again.' },
   });
 
-  const accountLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: opts.accountRateLimit,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    keyGenerator: (req) => {
-      const email: unknown = req.body?.email;
-      return `login:${typeof email === 'string' ? email.toLowerCase().trim() : ''}`;
-    },
-    // Only failed attempts count, so a user who signs in normally is never locked out.
-    skipSuccessfulRequests: true,
-    message: { error: 'Too many sign-in attempts for this account. Please wait a few minutes.' },
-  });
+  const emailOf = (req: { body?: { email?: unknown } }) => {
+    const email = req.body?.email;
+    return typeof email === 'string' ? email.toLowerCase().trim() : '';
+  };
+  // Failed sign-ins per account. Keyed on account and IP, so someone guessing from one
+  // address is stopped without locking the owner out everywhere (a limit on the account
+  // alone let anyone block a sign-in by sending wrong passwords for it). A looser limit on
+  // the account alone still caps guessing spread across many addresses.
+  const failedSignIns = (key: string, limit: number) =>
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      limit,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      keyGenerator: (req) => `${key}:${emailOf(req)}:${key === 'login-ip' ? req.ip : ''}`,
+      // Only failed attempts count, so a user who signs in normally is never limited.
+      skipSuccessfulRequests: true,
+      message: { error: 'Too many sign-in attempts for this account. Please wait a few minutes.' },
+    });
+  const accountFromIpLimiter = failedSignIns('login-ip', opts.accountRateLimit);
+  const accountLimiter = failedSignIns('login', opts.accountRateLimit * ACCOUNT_WIDE_FACTOR);
 
   router.post('/auth/signup', limiter, async (req, res) => {
     const { email, password } = parseOrThrow(credentialsSchema, req.body);
@@ -55,7 +68,7 @@ export function authRouter(db: Database, opts: AuthRouterOptions): Router {
     res.status(201).json({ user });
   });
 
-  router.post('/auth/login', limiter, accountLimiter, async (req, res) => {
+  router.post('/auth/login', limiter, accountFromIpLimiter, accountLimiter, async (req, res) => {
     const { email, password } = parseOrThrow(credentialsSchema, req.body);
     const user = await findUserByEmail(db, email);
     const ok = user

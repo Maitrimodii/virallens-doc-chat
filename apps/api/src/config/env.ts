@@ -14,6 +14,7 @@ const envSchema = z.object({
   /** Secure cookies need HTTPS. Defaults to true in production; local Docker over http sets false. */
   COOKIE_SECURE: z.stringbool().optional(),
   AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(20),
+  /** Failed sign-ins per account per IP per 15 minutes; 10x this per account overall. */
   AUTH_ACCOUNT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
   /** Questions per account per minute. Each can take several model calls on the free tier. */
   CHAT_RATE_LIMIT: z.coerce.number().int().positive().default(10),
