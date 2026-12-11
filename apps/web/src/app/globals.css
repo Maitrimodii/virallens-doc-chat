@@ -1,26 +1,56 @@
 @import 'tailwindcss';
 
+/*
+ * Colour roles. Components use these names (bg-canvas, bg-surface, border-line, text-muted…)
+ * rather than raw greys, so light and dark stay consistent.
+ *
+ * Meaning of colour across the app:
+ *   indigo  - brand, primary actions, links, citations
+ *   emerald - ready / verified
+ *   sky     - in progress
+ *   amber   - needs attention: not found in documents, older version
+ *   red     - failed, destructive
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --canvas: #f7f7f9;
+  --surface: #ffffff;
+  --subtle: #f4f4f6;
+  --line: #e5e5ea;
+  --line-strong: #d4d4dc;
+  --ink: #17171c;
+  --muted: #6b6b76;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --canvas: #0b0b0e;
+    --surface: #131317;
+    --subtle: #1c1c21;
+    --line: #26262d;
+    --line-strong: #34343c;
+    --ink: #f2f2f5;
+    --muted: #9d9da8;
   }
 }
 
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--canvas);
+  color: var(--ink);
   font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-indigo-500) 25%, transparent);
 }

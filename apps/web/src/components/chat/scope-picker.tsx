@@ -2,6 +2,7 @@
 
 import { MAX_SCOPE_DOCUMENTS } from '@virallens/shared';
 import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Files } from 'lucide-react';
 import { cx } from '@/components/ui';
 import { useChat } from './chat-context';
 
@@ -56,14 +57,15 @@ export function ScopePicker({
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="true"
-        className="inline-flex max-w-64 items-center gap-1.5 rounded-lg border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+        aria-label={`Documents to search: ${label}`}
+        className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg px-2 text-xs text-muted transition-colors hover:bg-subtle hover:text-ink disabled:opacity-60"
       >
-        <span className="text-zinc-500">Searching:</span>
+        <Files className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="truncate font-medium">{label}</span>
-        <span aria-hidden="true">▾</span>
+        <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
       </button>
       {open && (
-        <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-zinc-200 bg-white p-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+        <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
           <button
             type="button"
             onClick={() => {
@@ -71,21 +73,25 @@ export function ScopePicker({
               setOpen(false);
             }}
             className={cx(
-              'w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800',
+              'flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-sm hover:bg-subtle',
               value === null && 'font-medium text-indigo-700 dark:text-indigo-300',
             )}
           >
             All documents
+            {value === null && <Check className="size-4" aria-hidden="true" />}
           </button>
-          <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
-          {documents === null && <p className="px-2 py-1.5 text-sm text-zinc-500">Loading…</p>}
+          <div className="my-1 border-t border-line" />
+          <p className="px-2 pt-1 pb-0.5 text-[11px] font-semibold tracking-wide text-muted uppercase">
+            Or only these
+          </p>
+          {documents === null && <p className="px-2 py-1.5 text-sm text-muted">Loading…</p>}
           {documents && options.length === 0 && (
-            <p className="px-2 py-1.5 text-sm text-zinc-500">No ready documents yet.</p>
+            <p className="px-2 py-1.5 text-sm text-muted">No ready documents yet.</p>
           )}
           <ul className="max-h-60 overflow-y-auto">
             {options.map((d) => (
               <li key={d.id}>
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-subtle">
                   <input
                     type="checkbox"
                     checked={value?.includes(d.id) ?? false}

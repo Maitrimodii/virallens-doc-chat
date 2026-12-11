@@ -40,10 +40,7 @@ export function Snippet({ text }: { text: string }) {
             {b.text}
           </p>
         ) : (
-          <div
-            key={i}
-            className="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800"
-          >
+          <div key={i} className="overflow-x-auto rounded-lg border border-line bg-surface">
             <table className="w-full text-left text-xs">
               <tbody>
                 {b.rows.map((row, r) => {
@@ -52,9 +49,7 @@ export function Snippet({ text }: { text: string }) {
                     <tr
                       key={r}
                       className={
-                        b.header && r === 0
-                          ? 'bg-zinc-50 font-medium dark:bg-zinc-900'
-                          : 'border-t border-zinc-100 dark:border-zinc-800'
+                        b.header && r === 0 ? 'bg-subtle font-medium' : 'border-t border-line'
                       }
                     >
                       {row.map((c, j) => (

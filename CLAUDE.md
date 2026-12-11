@@ -78,6 +78,8 @@ These come from user requirements. Never break them to make something "work".
 
 - `(app)/layout.tsx` gates every signed-in page on the server: `SessionGate` calls the API's `/auth/me` with the `sid` cookie, inside `<Suspense>` (Cache Components requires a boundary around cookie reads). The API still enforces ownership on every request; the gate only avoids rendering an empty app.
 - Pages are client components that call `/api/*` through `lib/api.ts`. A 401 there does a full reload to `/login`.
+- Colours: use the roles in `globals.css` (`bg-canvas`, `bg-surface`, `bg-subtle`, `border-line`, `text-ink`, `text-muted`), which switch for dark mode, not raw greys. Meaning is fixed: indigo = brand and citations, emerald = ready or verified, sky = in progress, amber = careful or not found, red = failed or destructive. Icons come from `lucide-react`.
+- `components/ui` is a client module: server components import `cx` from `lib/cx` instead.
 - Never render model or document text as HTML. `AnswerText` and `Snippet` turn citations, lists and Markdown tables into React elements.
 - `packages/shared` uses extensionless relative imports: Turbopack can't map `./x.js` to `x.ts`. The API keeps its `.js` suffixes.
 

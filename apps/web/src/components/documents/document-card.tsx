@@ -5,9 +5,14 @@ import { useRouter } from 'next/navigation';
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { api, fileUrl } from '@/lib/api';
 import { formatBytes, formatDate, timeAgo } from '@/lib/format';
-import { Alert, Badge, Button, ConfirmDialog, Spinner } from '@/components/ui';
+import { ChevronDown, ExternalLink, FileUp, MessageSquare, Sparkles, Trash } from 'lucide-react';
+import { Alert, Badge, ConfirmDialog, IconButton, Spinner, cx } from '@/components/ui';
+import { FileIcon } from './file-icon';
 import { DocumentStatus, VersionStatusBadge } from './status';
 import { ACCEPT, hasSupportedExtension } from './upload-zone';
+
+/** Marks "opening a chat" (no question) in `asking`. */
+const CHAT = '\u0000chat';
 
 export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChanged: () => void }) {
   const router = useRouter();
@@ -66,9 +71,9 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
     }
   }
 
-  /** Starts a chat limited to this document and asks the question there. */
-  async function ask(question: string) {
-    setAsking(question);
+  /** Starts a chat limited to this document, and asks `question` there if one is given. */
+  async function ask(question: string | null) {
+    setAsking(question ?? CHAT);
     setActionError(null);
     try {
       const { conversation } = await api.post<{ conversation: ConversationSummary }>(
@@ -78,7 +83,11 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
       // Cache Components keeps this page mounted (hidden) after navigating away, so
       // clear the spinner in the same transition: it stops as the chat page appears.
       startTransition(() => {
-        router.push(`/chat/${conversation.id}?ask=${encodeURIComponent(question)}`);
+        router.push(
+          question
+            ? `/chat/${conversation.id}?ask=${encodeURIComponent(question)}`
+            : `/chat/${conversation.id}`,
+        );
         setAsking(null);
       });
     } catch (err) {
@@ -90,7 +99,6 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
   const current = doc.currentVersion;
   const latest = doc.latestVersion;
   const meta = [
-    latest.format.toUpperCase(),
     formatBytes(latest.sizeBytes),
     latest.pageCount ? `${latest.pageCount} page${latest.pageCount === 1 ? '' : 's'}` : null,
     `v${latest.versionNo}`,
@@ -98,41 +106,64 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
   ].filter(Boolean);
 
   return (
-    <li className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+    <li>
+      <div className="flex items-center gap-3 px-4 py-3.5">
+        <FileIcon format={latest.format} />
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
-          className="min-w-0 flex-1 text-left"
+          className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
         >
-          <div className="flex items-center gap-2">
-            <Chevron open={open} />
-            <h3 className="truncate font-medium" title={doc.title}>
-              {doc.title}
-            </h3>
-          </div>
-          <p className="mt-1 pl-6 text-xs text-zinc-500">{meta.join(' · ')}</p>
-          <div className="mt-2 pl-6">
+          <h3 className="truncate text-sm font-medium text-ink" title={doc.title}>
+            {doc.title}
+          </h3>
+          <p className="mt-0.5 truncate text-xs text-muted">{meta.join(' · ')}</p>
+          <div className="mt-1.5 sm:hidden">
             <DocumentStatus doc={doc} />
           </div>
-          {latest.status === 'failed' && latest.error && (
-            <p className="mt-2 pl-6 text-sm text-red-700 dark:text-red-300">{latest.error}</p>
-          )}
         </button>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            busy={uploading}
+        <div className="hidden shrink-0 sm:block">
+          <DocumentStatus doc={doc} />
+        </div>
+        <div className="flex shrink-0 items-center">
+          {current && (
+            <IconButton
+              label="Chat about this document"
+              disabled={asking !== null}
+              onClick={() => void ask(null)}
+            >
+              {asking === CHAT ? (
+                <Spinner className="size-4" />
+              ) : (
+                <MessageSquare className="size-4" aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
+          <IconButton
+            label="Upload a new version"
+            disabled={uploading}
             onClick={() => versionInput.current?.click()}
-            title="Replace with a newer file. The current version keeps answering until the new one is ready."
           >
-            New version
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(true)}>
-            Delete
-          </Button>
+            {uploading ? (
+              <Spinner className="size-4" />
+            ) : (
+              <FileUp className="size-4" aria-hidden="true" />
+            )}
+          </IconButton>
+          <IconButton label="Delete document" tone="danger" onClick={() => setConfirmDelete(true)}>
+            <Trash className="size-4" aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={open ? 'Hide details' : 'Show details'}
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <ChevronDown
+              className={cx('size-4 transition-transform', open && 'rotate-180')}
+              aria-hidden="true"
+            />
+          </IconButton>
           <input
             ref={versionInput}
             type="file"
@@ -147,65 +178,84 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
         </div>
       </div>
 
+      {latest.status === 'failed' && latest.error && (
+        <div className="px-4 pb-3 sm:pl-17">
+          <Alert>{latest.error}</Alert>
+        </div>
+      )}
       {actionError && (
-        <div className="px-4 pb-3">
+        <div className="px-4 pb-3 sm:pl-17">
           <Alert>{actionError}</Alert>
         </div>
       )}
 
       {open && (
-        <div className="space-y-5 border-t border-zinc-200 p-4 pl-10 dark:border-zinc-800">
+        <div className="space-y-5 border-t border-line bg-subtle/50 px-4 py-4 sm:pl-17">
           {detailError && <Alert>{detailError}</Alert>}
-          {!detail && !detailError && <Spinner className="size-4 text-zinc-400" />}
+          {!detail && !detailError && <Spinner className="size-4 text-muted" />}
           {detail && (
             <>
               {current ? (
                 <section className="space-y-2">
-                  <h4 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
-                    What&apos;s in it
+                  <h4 className="text-xs font-semibold tracking-wide text-muted uppercase">
+                    Summary
                   </h4>
-                  <p className="text-sm text-zinc-700 dark:text-zinc-300">
+                  <p className="max-w-prose text-sm leading-relaxed text-ink">
                     {detail.summary ?? 'No summary is available for this document.'}
                   </p>
                   {detail.suggestedQuestions.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {detail.suggestedQuestions.map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          disabled={asking !== null}
-                          onClick={() => void ask(q)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 px-3 py-1 text-left text-xs text-zinc-700 hover:border-indigo-400 hover:text-indigo-700 disabled:opacity-60 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
-                        >
-                          {asking === q && <Spinner className="size-3" />}
-                          {q}
-                        </button>
-                      ))}
+                    <div className="space-y-2 pt-2">
+                      <h4 className="text-xs font-semibold tracking-wide text-muted uppercase">
+                        Try asking
+                      </h4>
+                      <div className="flex flex-wrap gap-2">
+                        {detail.suggestedQuestions.map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            disabled={asking !== null}
+                            onClick={() => void ask(q)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-surface px-3 py-1.5 text-left text-xs font-medium text-indigo-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-60 dark:border-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                          >
+                            {asking === q ? (
+                              <Spinner className="size-3" />
+                            ) : (
+                              <Sparkles className="size-3" aria-hidden="true" />
+                            )}
+                            {q}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </section>
               ) : (
-                <p className="text-sm text-zinc-500">
+                <p className="text-sm text-muted">
                   The summary appears once the first version is ready.
                 </p>
               )}
 
               <section className="space-y-2">
-                <h4 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+                <h4 className="text-xs font-semibold tracking-wide text-muted uppercase">
                   Versions
                 </h4>
-                <ul className="divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+                <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface text-sm">
                   {detail.versions.map((v) => (
-                    <li key={v.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-                      <span className="w-8 font-medium">v{v.versionNo}</span>
+                    <li
+                      key={v.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+                    >
+                      <span className="w-7 text-xs font-semibold text-muted">v{v.versionNo}</span>
                       <span className="min-w-0 flex-1 truncate" title={v.filename}>
                         {v.filename}
                       </span>
-                      <span className="text-xs text-zinc-500">{formatDate(v.createdAt)}</span>
+                      <span className="text-xs text-muted">{formatDate(v.createdAt)}</span>
                       {v.isCurrent ? (
-                        <Badge tone="green">Answers from this version</Badge>
+                        <Badge tone="green" dot>
+                          In use
+                        </Badge>
                       ) : v.status === 'ready' ? (
-                        <Badge>Older version · not searched</Badge>
+                        <Badge>Older · not searched</Badge>
                       ) : (
                         <VersionStatusBadge version={v} />
                       )}
@@ -213,9 +263,10 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
                         href={fileUrl(v.id)}
                         target="_blank"
                         rel="noopener"
-                        className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
                       >
-                        Open file
+                        Open
+                        <ExternalLink className="size-3" aria-hidden="true" />
                       </a>
                     </li>
                   ))}
@@ -244,22 +295,5 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
         </p>
       </ConfirmDialog>
     </li>
-  );
-}
-
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="currentColor"
-      aria-hidden="true"
-      className={`size-4 shrink-0 text-zinc-400 transition-transform ${open ? 'rotate-90' : ''}`}
-    >
-      <path
-        fillRule="evenodd"
-        d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.17 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
-        clipRule="evenodd"
-      />
-    </svg>
   );
 }

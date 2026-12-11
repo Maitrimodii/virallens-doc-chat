@@ -3,6 +3,7 @@
 import { SUPPORTED_EXTENSIONS } from '@virallens/shared';
 import { useRef, useState, type DragEvent } from 'react';
 import { api } from '@/lib/api';
+import { CloudUpload } from 'lucide-react';
 import { Alert, Spinner, cx } from '@/components/ui';
 
 interface Pending {
@@ -70,18 +71,23 @@ export function UploadZone({ onUploaded }: { onUploaded: () => void }) {
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cx(
-          'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500',
+          'flex cursor-pointer items-center gap-4 rounded-xl border border-dashed px-5 py-5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500',
           dragging
             ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30'
-            : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600',
+            : 'border-line-strong bg-surface hover:border-indigo-300 hover:bg-indigo-50/40 dark:hover:border-indigo-800 dark:hover:bg-indigo-950/20',
         )}
       >
-        <p className="text-sm font-medium">
-          Drop files here, or <span className="text-indigo-600 dark:text-indigo-400">browse</span>
-        </p>
-        <p className="text-xs text-zinc-500">
-          PDF, DOCX, TXT or Markdown. Scanned PDFs (images only) aren&apos;t supported.
-        </p>
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-400">
+          <CloudUpload className="size-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium">
+            Drop files here, or <span className="text-indigo-600 dark:text-indigo-400">browse</span>
+          </p>
+          <p className="text-xs text-muted">
+            PDF, DOCX, TXT or Markdown. Scanned PDFs (images only) can&apos;t be read.
+          </p>
+        </div>
         <input
           ref={input}
           type="file"
@@ -97,10 +103,7 @@ export function UploadZone({ onUploaded }: { onUploaded: () => void }) {
       </div>
       {pending.map((p) =>
         p.state === 'uploading' ? (
-          <div
-            key={p.key}
-            className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400"
-          >
+          <div key={p.key} className="flex items-center gap-2 px-1 text-sm text-muted">
             <Spinner className="size-4" /> Uploading {p.name}…
           </div>
         ) : (

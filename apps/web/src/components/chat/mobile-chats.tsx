@@ -1,5 +1,6 @@
 'use client';
 
+import { Menu } from 'lucide-react';
 import { useState } from 'react';
 import { ChatSidebar } from './sidebar';
 
@@ -8,14 +9,15 @@ export function MobileChats() {
   const [open, setOpen] = useState(false);
   return (
     <div className="md:hidden">
-      <div className="border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
+      <div className="border-b border-line bg-surface px-3 py-1.5">
         <button
           type="button"
           onClick={() => setOpen(true)}
           aria-expanded={open}
-          className="rounded-md px-2 py-1 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-ink hover:bg-subtle"
         >
-          ☰ Conversations
+          <Menu className="size-4 text-muted" aria-hidden="true" />
+          Conversations
         </button>
       </div>
       {open && (
@@ -24,7 +26,7 @@ export function MobileChats() {
             type="button"
             aria-label="Close conversations"
             onClick={() => setOpen(false)}
-            className="fixed inset-0 z-30 bg-black/30"
+            className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px]"
           />
           <div className="fixed inset-y-0 left-0 z-40 w-80 max-w-[85vw] shadow-xl">
             <ChatSidebar onNavigate={() => setOpen(false)} />

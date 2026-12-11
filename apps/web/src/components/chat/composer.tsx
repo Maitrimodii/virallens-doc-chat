@@ -2,7 +2,8 @@
 
 import { MAX_QUESTION_LENGTH } from '@virallens/shared';
 import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
-import { Button } from '@/components/ui';
+import { ArrowUp } from 'lucide-react';
+import { Spinner, cx } from '@/components/ui';
 
 /** Question box: Enter sends, Shift+Enter adds a line. */
 export function Composer({
@@ -37,10 +38,12 @@ export function Composer({
     onSubmit(text);
   }
 
+  const canSend = !!text && !busy && !tooLong;
+
   return (
     <form
       onSubmit={submit}
-      className="rounded-2xl border border-zinc-300 bg-white p-2 shadow-xs focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-900"
+      className="rounded-2xl border border-line-strong bg-surface p-2 shadow-sm transition-shadow focus-within:border-indigo-400 focus-within:ring-3 focus-within:ring-indigo-500/15 dark:focus-within:border-indigo-600"
     >
       <textarea
         ref={ref}
@@ -56,19 +59,29 @@ export function Composer({
         }}
         placeholder="Ask a question about your documents…"
         aria-label="Your question"
-        className="block w-full resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-zinc-400"
+        className="block w-full resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted"
       />
       <div className="flex items-center justify-between gap-2 pt-1">
         <div className="flex min-w-0 items-center gap-2">{footer}</div>
         <div className="flex items-center gap-2">
           {value.length > MAX_QUESTION_LENGTH * 0.8 && (
-            <span className={`text-xs ${tooLong ? 'text-red-600' : 'text-zinc-400'}`}>
+            <span className={cx('text-xs', tooLong ? 'text-red-600' : 'text-muted')}>
               {value.length}/{MAX_QUESTION_LENGTH}
             </span>
           )}
-          <Button type="submit" size="sm" busy={busy} disabled={!text || tooLong}>
-            Ask
-          </Button>
+          <button
+            type="submit"
+            disabled={!canSend}
+            aria-label="Send question"
+            title="Send (Enter)"
+            className="flex size-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-xs transition-colors hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:shadow-none"
+          >
+            {busy ? (
+              <Spinner className="size-4" />
+            ) : (
+              <ArrowUp className="size-4" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
     </form>

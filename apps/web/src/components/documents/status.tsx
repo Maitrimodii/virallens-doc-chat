@@ -5,7 +5,7 @@ export const isProcessing = (v: VersionInfo) =>
   v.status === 'queued' || v.status === 'parsing' || v.status === 'embedding';
 
 const STEP: Record<string, string> = {
-  queued: 'Waiting',
+  queued: 'Queued',
   parsing: 'Reading',
   embedding: 'Indexing',
 };
@@ -20,13 +20,22 @@ export function VersionStatusBadge({ version }: { version: VersionInfo }) {
       </Badge>
     );
   }
-  if (version.status === 'failed') return <Badge tone="red">Failed</Badge>;
-  return <Badge tone="green">Ready</Badge>;
+  if (version.status === 'failed')
+    return (
+      <Badge tone="red" dot>
+        Failed
+      </Badge>
+    );
+  return (
+    <Badge tone="green" dot>
+      Ready
+    </Badge>
+  );
 }
 
 /**
- * One line that tells the user what answers come from right now. The interesting cases
- * are a new version that is still processing or that failed: the old one keeps serving.
+ * What answers come from right now. The interesting cases are a new version that is still
+ * processing or that failed: the old one keeps serving, and the note says so.
  */
 export function DocumentStatus({ doc }: { doc: DocumentSummary }) {
   const { currentVersion: current, latestVersion: latest } = doc;
@@ -34,23 +43,32 @@ export function DocumentStatus({ doc }: { doc: DocumentSummary }) {
 
   if (newer && isProcessing(latest)) {
     return (
-      <span className="flex flex-wrap items-center gap-2">
-        <Badge tone="green">v{current.versionNo} ready</Badge>
-        <span className="text-xs text-zinc-500">
-          v{latest.versionNo} processing — answers use v{current.versionNo} until it&apos;s done
-        </span>
+      <StatusWithNote
+        note={`Answers use v${current.versionNo} until v${latest.versionNo} is ready`}
+      >
         <VersionStatusBadge version={latest} />
-      </span>
+      </StatusWithNote>
     );
   }
   if (newer && latest.status === 'failed') {
     return (
-      <span className="flex flex-wrap items-center gap-2">
-        <Badge tone="green">v{current.versionNo} ready</Badge>
-        <Badge tone="red">v{latest.versionNo} failed</Badge>
-        <span className="text-xs text-zinc-500">Still answering from v{current.versionNo}.</span>
-      </span>
+      <StatusWithNote
+        note={`v${latest.versionNo} failed. Still answering from v${current.versionNo}`}
+      >
+        <Badge tone="amber" dot>
+          Ready · v{current.versionNo}
+        </Badge>
+      </StatusWithNote>
     );
   }
   return <VersionStatusBadge version={latest} />;
+}
+
+function StatusWithNote({ note, children }: { note: string; children: React.ReactNode }) {
+  return (
+    <span className="flex flex-col items-end gap-1">
+      {children}
+      <span className="text-right text-[11px] leading-tight text-muted">{note}</span>
+    </span>
+  );
 }

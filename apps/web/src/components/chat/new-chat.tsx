@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { startTransition, useState } from 'react';
 import { api } from '@/lib/api';
 import { Alert } from '@/components/ui';
+import { LogoMark } from '@/components/shell/logo';
 import { useChat } from './chat-context';
 import { Composer } from './composer';
 import { ScopePicker } from './scope-picker';
@@ -44,11 +45,12 @@ export function NewChat() {
   const ready = documents?.filter((d) => d.currentVersion).length ?? null;
 
   return (
-    <div className="flex h-full flex-col items-center justify-center px-4">
-      <div className="w-full max-w-2xl space-y-4">
-        <div className="text-center">
-          <h1 className="text-xl font-semibold tracking-tight">What do you want to know?</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+    <div className="flex h-full flex-col items-center justify-center overflow-y-auto px-4 py-8">
+      <div className="w-full max-w-2xl space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <LogoMark className="size-11 rounded-xl" />
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight">What do you want to know?</h1>
+          <p className="mt-1.5 max-w-md text-sm text-muted">
             Answers come only from your documents, with a citation for every claim. If the answer
             isn&apos;t there, you&apos;ll be told.
           </p>
@@ -56,7 +58,7 @@ export function NewChat() {
         {ready === 0 && (
           <Alert tone="amber">
             You don&apos;t have any ready documents yet.{' '}
-            <Link href="/documents" className="font-medium underline">
+            <Link href="/documents" className="font-medium underline underline-offset-2">
               Upload one
             </Link>{' '}
             first.
@@ -71,6 +73,9 @@ export function NewChat() {
           autoFocus
           footer={<ScopePicker value={scope} onChange={setScope} disabled={busy} />}
         />
+        <p className="text-center text-xs text-muted">
+          Press Enter to send, Shift + Enter for a new line.
+        </p>
       </div>
     </div>
   );

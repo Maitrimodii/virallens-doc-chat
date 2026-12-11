@@ -172,10 +172,13 @@ export function ChatView({ id }: { id: string }) {
         <p className="font-medium">
           {loadError.status === 404 ? 'Conversation not found' : "Couldn't load this conversation"}
         </p>
-        <p className="text-sm text-zinc-500">
+        <p className="text-sm text-muted">
           {loadError.status === 404 ? 'It may have been deleted.' : loadError.message}
         </p>
-        <Link href="/chat" className="text-sm font-medium text-indigo-600 hover:underline">
+        <Link
+          href="/chat"
+          className="text-sm font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+        >
           Start a new chat
         </Link>
       </div>
@@ -184,7 +187,7 @@ export function ChatView({ id }: { id: string }) {
 
   if (!conversation) {
     return (
-      <div className="flex h-full items-center justify-center text-zinc-400">
+      <div className="flex h-full items-center justify-center text-muted">
         <Spinner />
       </div>
     );
@@ -203,12 +206,12 @@ export function ChatView({ id }: { id: string }) {
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
             {olderCursor !== null && (
-              <div ref={top} className="flex justify-center text-sm text-zinc-400">
+              <div ref={top} className="flex justify-center text-sm text-muted">
                 {olderError ? (
                   <button
                     type="button"
                     onClick={() => void loadOlder()}
-                    className="text-indigo-600 hover:underline"
+                    className="text-indigo-600 hover:underline dark:text-indigo-400"
                   >
                     Couldn&apos;t load earlier messages. Try again
                   </button>
@@ -218,7 +221,7 @@ export function ChatView({ id }: { id: string }) {
               </div>
             )}
             {messages.length === 0 && !pending && (
-              <p className="py-10 text-center text-sm text-zinc-500">
+              <p className="py-10 text-center text-sm text-muted">
                 Ask anything about your documents. Every answer cites the passages it came from.
               </p>
             )}
@@ -277,7 +280,7 @@ export function ChatView({ id }: { id: string }) {
             type="button"
             aria-label="Close source"
             onClick={closePanel}
-            className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
           />
           <div className="fixed inset-y-0 right-0 z-40 w-full max-w-md lg:static lg:z-auto lg:w-96 lg:max-w-none lg:shrink-0">
             <CitationPanel
