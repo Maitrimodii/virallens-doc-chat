@@ -2,7 +2,7 @@
 
 import type { ConversationSummary, DocumentDetail, DocumentSummary } from '@virallens/shared';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { api, fileUrl } from '@/lib/api';
 import { formatBytes, formatDate, timeAgo } from '@/lib/format';
 import { Alert, Badge, Button, ConfirmDialog, Spinner } from '@/components/ui';
@@ -75,7 +75,12 @@ export function DocumentCard({ doc, onChanged }: { doc: DocumentSummary; onChang
         '/conversations',
         { documentIds: [doc.id] },
       );
-      router.push(`/chat/${conversation.id}?ask=${encodeURIComponent(question)}`);
+      // Cache Components keeps this page mounted (hidden) after navigating away, so
+      // clear the spinner in the same transition: it stops as the chat page appears.
+      startTransition(() => {
+        router.push(`/chat/${conversation.id}?ask=${encodeURIComponent(question)}`);
+        setAsking(null);
+      });
     } catch (err) {
       setActionError((err as Error).message);
       setAsking(null);

@@ -81,3 +81,10 @@
 - **How it was caught:** the first frontend import of a runtime value (`SUPPORTED_EXTENSIONS`) broke the Docker build: Turbopack reported "Can't resolve './chat.js'". Typecheck passed, because TypeScript maps `.js` to `.ts`; Turbopack doesn't, and has no `extensionAlias` option.
 - **Fix:** extensionless imports in `packages/shared`. Every package uses `moduleResolution: Bundler`, and both consumers bundle it (tsup and Turbopack). The rule is now in CLAUDE.md.
 - **Lesson:** a passing typecheck doesn't prove the bundler agrees. Build the real artifact before calling a step done.
+
+### 9. Suggested-question spinner that never stopped (after Milestone 6)
+
+- **What the AI did:** clicking a suggested question on a document card set an `asking` state (the button shows a spinner and the other suggestions are disabled), created a conversation, then called `router.push` to the chat. `asking` was only cleared on error, on the assumption that navigating away would unmount the card.
+- **How it was caught:** the user saw the spinner still running next to the question after being taken to the chat. With `cacheComponents` on, Next.js 16 keeps the previous page mounted but hidden, so its state, spinner included, survives navigation and is still there when the user goes back.
+- **Fix:** `router.push` and `setAsking(null)` run in one `startTransition`, so the spinner stays until the chat page commits and then clears. Checked in Docker: after asking and going back, the button is enabled again with no spinner.
+- **Lesson:** under Cache Components, navigating away doesn't reset component state. Clear "in progress" UI explicitly.
