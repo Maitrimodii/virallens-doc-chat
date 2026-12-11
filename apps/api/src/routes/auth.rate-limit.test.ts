@@ -49,6 +49,22 @@ describe('per-account sign-in rate limiting', () => {
     expect((await attempt('10.0.99.1', 'wrong password', 'spread@example.com')).status).toBe(429);
   });
 
+  it('treats IPv6 addresses in the same subnet as one address', async () => {
+    await signUp(ctx.app, 'v6@example.com', 'right password');
+    // A new address from the same /64 for every attempt still hits the per-address limit.
+    for (let i = 1; i <= 3; i++)
+      expect((await attempt(`2001:db8:1:2::${i}`, 'wrong password', 'v6@example.com')).status).toBe(
+        401,
+      );
+    expect((await attempt('2001:db8:1:2::99', 'wrong password', 'v6@example.com')).status).toBe(
+      429,
+    );
+    // Another network isn't affected.
+    expect((await attempt('2001:db8:ffff::1', 'right password', 'v6@example.com')).status).toBe(
+      200,
+    );
+  });
+
   it('does not count successful sign-ins', async () => {
     await signUp(ctx.app, 'regular@example.com', 'right password');
     for (let i = 0; i < 5; i++) {

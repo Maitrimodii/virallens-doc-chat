@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { credentialsSchema } from '@virallens/shared';
 import type { Database } from '../db/client.js';
 import { HttpError, parseOrThrow } from '../http/errors.js';
@@ -45,13 +45,16 @@ export function authRouter(db: Database, opts: AuthRouterOptions): Router {
   // address is stopped without locking the owner out everywhere (a limit on the account
   // alone let anyone block a sign-in by sending wrong passwords for it). A looser limit on
   // the account alone still caps guessing spread across many addresses.
+  // IPv6 addresses are grouped by subnet (ipKeyGenerator): one client usually holds a whole
+  // /64, so keying on the full address would give a guesser a fresh limit per attempt.
   const failedSignIns = (key: string, limit: number) =>
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      keyGenerator: (req) => `${key}:${emailOf(req)}:${key === 'login-ip' ? req.ip : ''}`,
+      keyGenerator: (req) =>
+        `${key}:${emailOf(req)}:${key === 'login-ip' && req.ip ? ipKeyGenerator(req.ip) : ''}`,
       // Only failed attempts count, so a user who signs in normally is never limited.
       skipSuccessfulRequests: true,
       message: { error: 'Too many sign-in attempts for this account. Please wait a few minutes.' },
