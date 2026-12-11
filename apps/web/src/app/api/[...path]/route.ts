@@ -30,18 +30,19 @@ const HOP_BY_HOP = new Set([
 
 /**
  * The client IP to hand to the API (used for rate limiting).
- * Next.js only fills X-Forwarded-For from the socket when the header is absent, so a
- * client-supplied value would otherwise pass through untouched. With N trusted proxies
- * in front of this server (TRUSTED_PROXY_HOPS, e.g. 1 behind a hosting load balancer),
- * the real client is the entry the outermost trusted proxy appended: Nth from the right.
+ * Next.js keeps a client-supplied X-Forwarded-For, so its entries can't be trusted on their
+ * own. In production the server is started with client-ip-hop.mjs, which appends the address
+ * of the peer that actually connected. Counting TRUSTED_PROXY_HOPS entries in from that last,
+ * trustworthy one gives the address the outermost trusted proxy saw: the socket's own with
+ * nothing in front (0), the load balancer's entry behind one (1).
  */
 function clientIp(req: Request): string | undefined {
-  const hops = Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS ?? 0) || 0);
+  const hops = Math.max(0, Number(process.env.TRUSTED_PROXY_HOPS ?? 0) || 0);
   const list = (req.headers.get('x-forwarded-for') ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  return list[Math.max(0, list.length - hops)];
+  return list[Math.max(0, list.length - 1 - hops)];
 }
 
 function apiBase(): string {

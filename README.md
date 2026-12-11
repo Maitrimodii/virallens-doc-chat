@@ -151,7 +151,7 @@ Several turns failed with Gemini 503/504 errors and recovered on retry. They wer
 7. **Smaller gaps:**
    - Plain-text citations have no page and often no section (RFC-style numbered headings aren't detected).
    - Sign-up reveals whether an email is already registered.
-   - Behind a proxy, `TRUSTED_PROXY_HOPS` must be set correctly, or IP rate limits can be bypassed with a forged `X-Forwarded-For`.
+   - `TRUSTED_PROXY_HOPS` must match the number of proxies in front of the web server, or IP rate limits can be bypassed with a forged `X-Forwarded-For`. Only the Docker image records the real peer address (`apps/web/client-ip-hop.mjs`); under `npm run dev` the header is trusted.
    - The model sometimes writes LaTeX (`$O(n)$`), which is shown raw.
    - "Open the file at page N" relies on the browser's built-in PDF viewer, which I couldn't verify under the CSP sandbox in automated tests.
 

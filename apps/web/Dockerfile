@@ -18,6 +18,8 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=build --chown=node:node /app/apps/web/client-ip-hop.mjs ./apps/web/
 USER node
 EXPOSE 3000
-CMD ["node", "apps/web/server.js"]
+# The preload records the real peer address in X-Forwarded-For (see the file).
+CMD ["node", "--import", "./apps/web/client-ip-hop.mjs", "apps/web/server.js"]
