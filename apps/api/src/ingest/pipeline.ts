@@ -115,7 +115,16 @@ export async function ingestVersion(deps: PipelineDeps, lease: Lease): Promise<b
 
   // Retries start clean: drop anything a previous attempt stored for this version. One
   // transaction, holding the version row, so two runs can never interleave their chunks.
+  // Lock order: the document before the version, as a document delete does (it locks the
+  // document, then cascades to versions). Inserting chunks needs a key-share lock on the
+  // document anyway; holding the version while waiting for it would deadlock with a delete.
   await db.transaction(async (tx) => {
+    const doc = await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(eq(documents.id, version.documentId))
+      .for('key share');
+    if (doc.length === 0) throw new LeaseLostError();
     const owned = await tx
       .select({ id: documentVersions.id })
       .from(documentVersions)

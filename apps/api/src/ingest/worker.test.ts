@@ -353,6 +353,37 @@ describe('ingestion', () => {
     expect((await version(id)).status).toBe('ready');
   });
 
+  it('storing chunks and deleting the document at the same moment do not deadlock', async () => {
+    // A delete locks the document, then its versions. Storing chunks must not hold the
+    // version while it waits for the document.
+    const { agent } = await signUp(ctx.app, 'lease-del@example.com');
+    const doc = await uploadDoc(agent, await leasePdf('$1'));
+    const deleter = await ctx.pool.connect();
+    let deleted: Promise<unknown> = Promise.resolve();
+    const embedder = new InterruptedEmbedder(async () => {
+      await deleter.query('BEGIN');
+      await deleter.query('SELECT id FROM documents WHERE id = $1 FOR UPDATE', [doc.id]);
+      deleted = (async () => {
+        await new Promise((r) => setTimeout(r, 300));
+        await deleter.query('DELETE FROM documents WHERE id = $1', [doc.id]);
+        await deleter.query('COMMIT');
+      })();
+    });
+    try {
+      const started = Date.now();
+      await setup({}, embedder).worker.runOnce();
+      await deleted; // a deadlock would abort the delete or the insert
+      // Postgres only detects a deadlock after deadlock_timeout (1s) and then aborts one side,
+      // which may be the ingestion run: so a quiet success must also be a quick one.
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(await currentVersionId(doc.id)).toBeNull();
+      expect(await chunkCount(doc.latestVersion.id)).toBe(0);
+    } finally {
+      await deleter.query('ROLLBACK').catch(() => undefined);
+      deleter.release();
+    }
+  });
+
   it('keeps heart-beating through a step longer than the stale timeout', async () => {
     const { agent } = await signUp(ctx.app, 'slow@example.com');
     const doc = await uploadDoc(agent, await leasePdf('$1'));
