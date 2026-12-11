@@ -16,6 +16,17 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/DATABASE_URL/);
   });
 
+  it('treats REDIS_URL as optional, and checks it is a redis:// address', () => {
+    const base = { DATABASE_URL: 'postgres://x' };
+    expect(loadEnv(base).REDIS_URL).toBeUndefined();
+    expect(loadEnv({ ...base, REDIS_URL: '' }).REDIS_URL).toBeUndefined();
+    expect(loadEnv({ ...base, REDIS_URL: 'redis://redis:6379' }).REDIS_URL).toBe(
+      'redis://redis:6379',
+    );
+    expect(loadEnv({ ...base, REDIS_URL: 'rediss://cache.example:6380' }).REDIS_URL).toBeDefined();
+    expect(() => loadEnv({ ...base, REDIS_URL: 'http://redis:6379' })).toThrow(/REDIS_URL/);
+  });
+
   it('rejects the s3 storage driver, which is not implemented yet', () => {
     expect(() => loadEnv({ DATABASE_URL: 'postgres://x', STORAGE_DRIVER: 's3' })).toThrow(
       /STORAGE_DRIVER=s3 is not implemented yet/,

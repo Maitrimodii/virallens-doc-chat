@@ -15,6 +15,7 @@
   "dependencies": {
     "@google/genai": "^3.9.0",
     "@node-rs/argon2": "^2.2.2",
+    "@redis/client": "^6.4.0",
     "@virallens/shared": "*",
     "cookie-parser": "^1.4.7",
     "drizzle-orm": "^0.45.4",

@@ -6,7 +6,7 @@ Guidance for AI coding agents (Claude Code) working in this repo.
 
 A multi-user "chat with your documents" app built from scratch with RAG. Users sign up, upload PDF, DOCX, TXT or MD files, and ask questions. Every answer must cite its sources, or abstain.
 
-TypeScript throughout: Next.js (App Router) and Tailwind in `apps/web`, Express in `apps/api`, and shared zod contracts in `packages/shared`. Postgres with pgvector is the only datastore, and Gemini (free tier) supplies chat and embeddings.
+TypeScript throughout: Next.js (App Router) and Tailwind in `apps/web`, Express in `apps/api`, and shared zod contracts in `packages/shared`. Postgres with pgvector is the only datastore (Redis, optional, only caches query embeddings: `ai/query-cache.ts`, keyed per user, never required), and Gemini (free tier) supplies chat and embeddings.
 
 ## Commands
 

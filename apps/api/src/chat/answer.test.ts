@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GenerateContentResponse } from '@google/genai';
 import { FakeChatModel, FakeEmbedder } from '../ai/fake.js';
 import { GeminiChatModel } from '../ai/gemini-chat.js';
+import { QueryEmbeddingCache } from '../ai/query-cache.js';
 import {
   AiConfigError,
   GenerationError,
@@ -47,13 +48,14 @@ function ask(
   userId: string,
   question: string,
   llm: ChatModel,
-  opts: { documentIds?: string[]; emb?: Embedder } = {},
+  opts: { documentIds?: string[]; emb?: Embedder; queryCache?: QueryEmbeddingCache } = {},
 ) {
   return answerQuestion(
     {
       db: ctx.db,
       embedder: opts.emb ?? embedder,
       llm,
+      queryCache: opts.queryCache,
       config: { minSimilarity: 0.2, topK: 5, maxOutputTokens: 2048 },
     },
     { userId, question, documentIds: opts.documentIds },
@@ -111,6 +113,42 @@ describe('answering with citations', () => {
       /<source id="1" document="lease" version="1" section="Lease › Rent">/,
     );
     expect(promptOf(llm)).toMatch(/Question: What is the monthly rent\?$/);
+  });
+
+  it('reuses the embedding of a question asked before, with the same result', async () => {
+    const { agent, user } = await signUp(ctx.app, 'cached@example.com');
+    await upload(agent, LEASE, 'lease.md');
+    await ingestAll();
+    const entries = new Map<string, string>();
+    const queryCache = new QueryEmbeddingCache(
+      {
+        get: async (k) => entries.get(k) ?? null,
+        set: async (k, v) => void entries.set(k, v),
+      },
+      { model: 'fake', dimensions: embedder.dimensions },
+    );
+    const reply = {
+      coverage: 'full',
+      answer: 'The monthly rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'monthly rent is $1,200, payable' }],
+    };
+
+    const before = embedder.calls;
+    const llm = new FakeChatModel().respondWith(reply, reply);
+    const first = expectKind(
+      await ask(user.id, 'What is the rent?', llm, { queryCache }),
+      'answered',
+    );
+    await new Promise((r) => setImmediate(r));
+    const second = expectKind(
+      await ask(user.id, 'What is the rent?', llm, { queryCache }),
+      'answered',
+    );
+
+    expect(embedder.calls - before).toBe(1);
+    expect(entries.size).toBe(1);
+    expect(second.citations).toEqual(first.citations);
+    expect(llm.requests[1]!.prompt).toBe(llm.requests[0]!.prompt);
   });
 
   it('abstains WITHOUT calling the model when nothing relevant is retrieved', async () => {

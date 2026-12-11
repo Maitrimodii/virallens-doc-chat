@@ -8,6 +8,8 @@ import { createStorage } from './storage/index.js';
 import { IngestWorker } from './ingest/worker.js';
 import { createAi } from './ai/index.js';
 import { logger } from './logger.js';
+import { QueryEmbeddingCache } from './ai/query-cache.js';
+import { createRedisStore } from './ai/redis-store.js';
 
 const env = loadEnv();
 const pool = createPool(env.DATABASE_URL);
@@ -18,6 +20,14 @@ logger.info('database migrations applied');
 
 const storage = createStorage(env);
 const { embedder, chat } = createAi(env);
+const redis = env.REDIS_URL ? createRedisStore(env.REDIS_URL) : null;
+const queryCache = redis
+  ? new QueryEmbeddingCache(redis, {
+      model: env.GEMINI_EMBED_MODEL,
+      dimensions: embedder.dimensions,
+    })
+  : undefined;
+if (!redis) logger.info('REDIS_URL is not set: query embeddings are not cached');
 // Ingestion runs in the API process (fine for v1; it can move to its own process unchanged).
 const worker = new IngestWorker(
   { db, storage, embedder, llm: chat },
@@ -33,6 +43,7 @@ const app = createApp({
   queue,
   embedder,
   llm: chat,
+  queryCache,
   config: {
     maxUploadBytes: env.MAX_UPLOAD_MB * 1024 * 1024,
     cookieSecure: env.COOKIE_SECURE,
@@ -63,7 +74,7 @@ function shutdown(signal: string) {
   server.close(() => {
     void worker
       .stop()
-      .then(() => pool.end())
+      .then(() => Promise.all([pool.end(), redis?.close()]))
       .finally(() => process.exit(0));
   });
 }

@@ -40,6 +40,12 @@ const envSchema = z.object({
   EMBED_DIM: z.coerce.number().int().positive().default(768),
   /** Gemini free tier limits embedding tokens per minute; the embedder throttles itself to this. */
   EMBED_TOKENS_PER_MINUTE: z.coerce.number().int().positive().default(25_000),
+  /** Optional. Caches query embeddings so a repeated question isn't embedded again. */
+  REDIS_URL: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined)
+    .pipe(z.url({ protocol: /^rediss?$/ }).optional()),
   INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(1),
 
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),

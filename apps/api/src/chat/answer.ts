@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { QueryEmbeddingCache } from '../ai/query-cache.js';
 import {
   AiConfigError,
   GenerationError,
@@ -47,6 +48,8 @@ export interface AnswerDeps {
   db: Database;
   embedder: Embedder;
   llm: ChatModel;
+  /** Repeat questions reuse their embedding. Optional: without it every question is embedded. */
+  queryCache?: QueryEmbeddingCache;
   config: { minSimilarity: number; topK: number; maxOutputTokens: number };
 }
 
@@ -318,7 +321,9 @@ export async function answerQuestion(deps: AnswerDeps, input: AnswerInput): Prom
   let queryEmbedding: number[] | null = null;
   let embedError: unknown;
   try {
-    queryEmbedding = await deps.embedder.embedQuery(input.question);
+    queryEmbedding = deps.queryCache
+      ? await deps.queryCache.embedQuery(deps.embedder, input.userId, input.question)
+      : await deps.embedder.embedQuery(input.question);
   } catch (err) {
     // A misconfigured embedder is reported as such; anything else degrades to keywords.
     if (err instanceof AiConfigError) return failure(err);

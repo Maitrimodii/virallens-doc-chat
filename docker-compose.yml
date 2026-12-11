@@ -22,6 +22,32 @@ services:
       timeout: 3s
       retries: 20
 
+  # Cache for query embeddings. Nothing in it needs to survive a restart, so it isn't persisted,
+  # and it evicts the least recently used entries at its memory cap. The API runs without it.
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command:
+      [
+        'redis-server',
+        '--save',
+        '',
+        '--appendonly',
+        'no',
+        '--maxmemory',
+        '64mb',
+        '--maxmemory-policy',
+        'allkeys-lru',
+      ]
+    ports:
+      # Host-only, for `npm run dev`; the api container uses the compose network.
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   api:
     restart: unless-stopped
     build:
@@ -34,6 +60,7 @@ services:
       NODE_ENV: production
       API_PORT: 4000
       DATABASE_URL: postgres://doc_chat:doc_chat@db:5432/doc_chat
+      REDIS_URL: redis://redis:6379
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       LOCAL_STORAGE_DIR: /app/data/uploads
       # Local compose serves plain http on localhost; the hosted deploy uses https + secure cookies.
@@ -43,6 +70,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Started, not healthy: the API only uses Redis as a cache and works without it.
+      redis:
+        condition: service_started
     healthcheck:
       test:
         [

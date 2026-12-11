@@ -12,6 +12,7 @@ import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
 import { conversationsRouter } from './routes/conversations.js';
 import type { ChatModel, Embedder } from './ai/types.js';
+import type { QueryEmbeddingCache } from './ai/query-cache.js';
 import type { Storage } from './storage/index.js';
 import type { IngestQueue } from './ingest/queue.js';
 
@@ -22,6 +23,7 @@ export interface AppDeps {
   queue: IngestQueue;
   embedder: Embedder;
   llm: ChatModel;
+  queryCache?: QueryEmbeddingCache;
   config: {
     cookieSecure: boolean;
     authRateLimit: number;
@@ -43,6 +45,7 @@ export function createApp({
   queue,
   embedder,
   llm,
+  queryCache,
   config,
 }: AppDeps): express.Express {
   const app = express();
@@ -64,7 +67,7 @@ export function createApp({
   app.use(healthRouter(pool));
   app.use(authRouter(db, config));
   app.use(documentsRouter({ db, storage, queue }, config));
-  app.use(conversationsRouter({ db, embedder, llm, config }, config));
+  app.use(conversationsRouter({ db, embedder, llm, queryCache, config }, config));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
