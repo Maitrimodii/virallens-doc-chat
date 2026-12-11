@@ -3,7 +3,14 @@ import { AiConfigError } from '../ai/types.js';
 import { chunks, documentVersions } from '../db/schema.js';
 import { logger } from '../logger.js';
 import { PermanentIngestError } from './blocks.js';
-import { ingestVersion, type PipelineDeps } from './pipeline.js';
+import {
+  heartbeat,
+  ingestVersion,
+  LeaseLostError,
+  ownedBy,
+  type Lease,
+  type PipelineDeps,
+} from './pipeline.js';
 import type { IngestQueue } from './queue.js';
 
 export interface WorkerOptions {
@@ -118,56 +125,73 @@ export class IngestWorker implements IngestQueue {
     `);
     const job = claimed.rows[0];
     if (!job) return false;
+    const lease: Lease = { versionId: job.id, attempts: job.attempts };
 
+    // Heartbeat on a timer, not only between steps: a single step (a rate-limit wait, Gemini
+    // retries, a long PDF) can outlast staleAfterMs, and a live job must never look crashed.
+    const keepAlive = setInterval(
+      () => void heartbeat(this.deps.db, lease).catch(() => undefined),
+      Math.max(250, Math.floor(this.opts.staleAfterMs / 4)),
+    );
+    keepAlive.unref();
     const started = Date.now();
     try {
-      const activated = await ingestVersion(this.deps, job.id);
+      const activated = await ingestVersion(this.deps, lease);
       logger.info({ versionId: job.id, ms: Date.now() - started, activated }, 'ingestion finished');
     } catch (err) {
-      await this.handleFailure(job.id, job.attempts, err);
+      await this.handleFailure(lease, err);
+    } finally {
+      clearInterval(keepAlive);
     }
     return true;
   }
 
-  private async handleFailure(versionId: string, attempts: number, err: unknown) {
-    const { db } = this.deps;
-    const [exists] = await db
-      .select({ id: documentVersions.id })
-      .from(documentVersions)
-      .where(eq(documentVersions.id, versionId));
-    if (!exists) {
-      logger.info({ versionId }, 'version deleted during ingestion');
+  private async handleFailure(lease: Lease, err: unknown) {
+    const { versionId, attempts } = lease;
+    if (err instanceof LeaseLostError) {
+      logger.warn({ versionId, attempts }, 'ingestion abandoned: job re-queued or deleted');
       return;
     }
-    await db.delete(chunks).where(eq(chunks.versionId, versionId));
-
     const permanent = err instanceof PermanentIngestError || err instanceof AiConfigError;
-    if (!permanent && attempts < this.opts.maxAttempts) {
-      const delay = this.opts.retryBaseMs * 4 ** (attempts - 1);
-      logger.warn({ versionId, attempts, delay, err }, 'ingestion failed, will retry');
-      await db
-        .update(documentVersions)
-        .set({
-          status: 'queued',
-          lockedAt: null,
-          progress: 0,
-          nextAttemptAt: sql`now() + ${`${delay} milliseconds`}::interval`,
-        })
-        .where(eq(documentVersions.id, versionId));
-      return;
-    }
-
+    const retry = !permanent && attempts < this.opts.maxAttempts;
+    const delay = this.opts.retryBaseMs * 4 ** (attempts - 1);
     const message =
       err instanceof PermanentIngestError
         ? err.message
         : err instanceof AiConfigError
           ? CONFIG_FAILURE
           : GENERIC_FAILURE;
-    logger.warn({ versionId, attempts, err }, 'ingestion failed permanently');
-    await db
-      .update(documentVersions)
-      .set({ status: 'failed', error: message, lockedAt: null, progress: 0 })
-      .where(eq(documentVersions.id, versionId));
+
+    // Only touch the version if this run still owns it: after a stale re-queue another run may
+    // have claimed it, or even activated it, and its chunks must not be deleted from under it.
+    const owned = await this.deps.db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ id: documentVersions.id })
+        .from(documentVersions)
+        .where(ownedBy(lease))
+        .for('update');
+      if (!row) return false;
+      await tx.delete(chunks).where(eq(chunks.versionId, versionId));
+      await tx
+        .update(documentVersions)
+        .set(
+          retry
+            ? {
+                status: 'queued',
+                lockedAt: null,
+                progress: 0,
+                nextAttemptAt: sql`now() + ${`${delay} milliseconds`}::interval`,
+              }
+            : { status: 'failed', error: message, lockedAt: null, progress: 0 },
+        )
+        .where(eq(documentVersions.id, versionId));
+      return true;
+    });
+
+    if (!owned) logger.info({ versionId }, 'version deleted or re-queued during ingestion');
+    else if (retry)
+      logger.warn({ versionId, attempts, delay, err }, 'ingestion failed, will retry');
+    else logger.warn({ versionId, attempts, err }, 'ingestion failed permanently');
   }
 
   /** Re-queues jobs whose worker died mid-way (no heartbeat), or fails them if out of attempts. */

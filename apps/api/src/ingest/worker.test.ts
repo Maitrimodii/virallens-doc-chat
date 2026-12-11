@@ -296,6 +296,77 @@ describe('ingestion', () => {
     expect(await worker.recoverStale()).toBe(0);
   });
 
+  /** Embedder that runs `during` the first time it is called, as if work happened mid-embed. */
+  class InterruptedEmbedder extends FakeEmbedder {
+    private fired = false;
+    constructor(private readonly during: () => Promise<void>) {
+      super();
+    }
+    override async embedDocuments(texts: string[], onBatch?: () => Promise<void>) {
+      if (!this.fired) {
+        this.fired = true;
+        await this.during();
+      }
+      return super.embedDocuments(texts, onBatch);
+    }
+  }
+
+  /** The stale sweep re-queues a live job, and another worker claims and finishes it. */
+  async function takeOver(id: string) {
+    await ctx.db
+      .update(documentVersions)
+      .set({ lockedAt: sql`now() - interval '10 minutes'` })
+      .where(eq(documentVersions.id, id));
+    const other = setup({ staleAfterMs: 1000 }).worker;
+    expect(await other.recoverStale()).toBe(1);
+    expect(await other.runOnce()).toBe(true);
+    expect((await version(id)).status).toBe('ready');
+  }
+
+  it('a run that lost its job to a stale re-queue cannot undo the run that finished it', async () => {
+    const { agent } = await signUp(ctx.app, 'lease-fail@example.com');
+    const doc = await uploadDoc(agent, await leasePdf('$1'));
+    const id = doc.latestVersion.id;
+    const embedder = new InterruptedEmbedder(async () => {
+      await takeOver(id);
+      throw new TransientAiError('Gemini embedding failed');
+    });
+    await setup({}, embedder).worker.runOnce();
+
+    // Before the fix, the stale run's failure handler deleted the finished version's chunks.
+    expect((await version(id)).status).toBe('ready');
+    expect(await currentVersionId(doc.id)).toBe(id);
+    expect(await chunkCount(id)).toBeGreaterThan(0);
+  });
+
+  it('a run that lost its job does not store a second copy of the chunks', async () => {
+    const { agent } = await signUp(ctx.app, 'lease-dup@example.com');
+    const doc = await uploadDoc(agent, await leasePdf('$1'));
+    const id = doc.latestVersion.id;
+    let finished = 0;
+    const embedder = new InterruptedEmbedder(async () => {
+      await takeOver(id);
+      finished = await chunkCount(id);
+    });
+    await setup({}, embedder).worker.runOnce();
+    expect(await chunkCount(id)).toBe(finished);
+    expect((await version(id)).status).toBe('ready');
+  });
+
+  it('keeps heart-beating through a step longer than the stale timeout', async () => {
+    const { agent } = await signUp(ctx.app, 'slow@example.com');
+    const doc = await uploadDoc(agent, await leasePdf('$1'));
+    const sweeper = setup({ staleAfterMs: 1000 }).worker;
+    let recovered = -1;
+    const embedder = new InterruptedEmbedder(async () => {
+      await new Promise((r) => setTimeout(r, 1600));
+      recovered = await sweeper.recoverStale();
+    });
+    await setup({ staleAfterMs: 1000 }, embedder).worker.runOnce();
+    expect(recovered).toBe(0);
+    expect((await version(doc.latestVersion.id)).status).toBe('ready');
+  });
+
   it('the start/stop loop picks up work when woken by an upload', async () => {
     const { worker } = setup({ pollMs: 60_000 });
     worker.start();
