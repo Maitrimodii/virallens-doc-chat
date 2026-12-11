@@ -1,4 +1,9 @@
-import { ApiError, GoogleGenAI } from '@google/genai';
+import {
+  ApiError,
+  GoogleGenAI,
+  type EmbedContentParameters,
+  type EmbedContentResponse,
+} from '@google/genai';
 import { estimateTokens } from '../ingest/chunker.js';
 import { logger } from '../logger.js';
 import { TokenBudget } from './rate-limit.js';
@@ -11,10 +16,29 @@ export interface GeminiEmbedderOptions {
   embedTokensPerMinute: number;
   /** Max texts per embedding request. */
   batchSize?: number;
+  /** Retries for document batches (ingestion can afford to wait out rate limits). */
   maxRetries?: number;
+  /** Per-request timeouts. The SDK has none by default: a stalled call waits up to 10 minutes. */
+  documentTimeoutMs?: number;
+  queryTimeoutMs?: number;
+  /** Test seams. */
+  embed?: (params: EmbedContentParameters) => Promise<EmbedContentResponse>;
+  sleep?: (ms: number) => Promise<void>;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+interface RetryPolicy {
+  maxRetries: number;
+  /** Longest single wait, whatever Gemini suggests. */
+  maxDelayMs: number;
+  sleep: (ms: number) => Promise<void>;
+}
+
+/** Ingestion waits out rate limits; a question someone is waiting on gives up quickly. */
+const DOCUMENT_MAX_DELAY_MS = 65_000;
+const QUERY_RETRIES = 2;
+const QUERY_MAX_DELAY_MS = 5_000;
 
 /** Gemini's 429 errors say how long to wait ("retryDelay": "17s"). */
 function suggestedDelayMs(err: unknown): number | null {
@@ -23,7 +47,8 @@ function suggestedDelayMs(err: unknown): number | null {
 }
 
 /** Retries rate limits and server errors with backoff; maps the rest to typed errors. */
-async function withRetry<T>(what: string, maxRetries: number, fn: () => Promise<T>): Promise<T> {
+async function withRetry<T>(what: string, policy: RetryPolicy, fn: () => Promise<T>): Promise<T> {
+  const { maxRetries } = policy;
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
@@ -41,9 +66,9 @@ async function withRetry<T>(what: string, maxRetries: number, fn: () => Promise<
         );
       }
       const backoff = Math.min(60_000, 2 ** attempt * 2000) + Math.random() * 1000;
-      const delay = Math.min(65_000, suggestedDelayMs(err) ?? backoff);
+      const delay = Math.min(policy.maxDelayMs, suggestedDelayMs(err) ?? backoff);
       logger.warn({ status, what, attempt, delay }, 'Gemini call failed, retrying');
-      await sleep(delay);
+      await policy.sleep(delay);
     }
   }
 }
@@ -63,12 +88,23 @@ export class GeminiEmbedder implements Embedder {
     texts: string[],
     taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY',
   ): Promise<number[][]> {
+    const query = taskType === 'RETRIEVAL_QUERY';
+    const timeout = query
+      ? (this.opts.queryTimeoutMs ?? 10_000)
+      : (this.opts.documentTimeoutMs ?? 60_000);
+    const policy: RetryPolicy = {
+      maxRetries: query ? QUERY_RETRIES : (this.opts.maxRetries ?? 5),
+      maxDelayMs: query ? QUERY_MAX_DELAY_MS : DOCUMENT_MAX_DELAY_MS,
+      sleep: this.opts.sleep ?? defaultSleep,
+    };
     await this.budget.take(texts.reduce((n, t) => n + estimateTokens(t), 0));
-    const res = await withRetry('embedding', this.opts.maxRetries ?? 5, () =>
-      this.ai.models.embedContent({
+    const send =
+      this.opts.embed ?? ((params: EmbedContentParameters) => this.ai.models.embedContent(params));
+    const res = await withRetry('embedding', policy, () =>
+      send({
         model: this.opts.embedModel,
         contents: texts,
-        config: { taskType, outputDimensionality: this.dimensions },
+        config: { taskType, outputDimensionality: this.dimensions, httpOptions: { timeout } },
       }),
     );
     const vectors = (res.embeddings ?? []).map((e) => e.values ?? []);
