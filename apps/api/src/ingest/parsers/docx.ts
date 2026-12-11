@@ -1,12 +1,20 @@
 import mammoth from 'mammoth';
 import { parse, type HTMLElement } from 'node-html-parser';
 import { PermanentIngestError, type Block, type ParsedDocument } from '../blocks.js';
+import { assertUnzippedSizeWithin } from './zip-guard.js';
 
 /** DOCX → HTML (mammoth keeps headings, lists and tables) → blocks. DOCX has no fixed pages. */
 export async function parseDocx(data: Buffer): Promise<ParsedDocument> {
+  assertUnzippedSizeWithin(data);
   let html: string;
   try {
-    html = (await mammoth.convertToHtml({ buffer: data })).value;
+    html = (
+      await mammoth.convertToHtml(
+        { buffer: data },
+        // Only text is used: don't unpack images and inline them as base64.
+        { convertImage: mammoth.images.imgElement(async () => ({ src: '' })) },
+      )
+    ).value;
   } catch {
     throw new PermanentIngestError(
       "This Word document couldn't be read. It may be damaged; try re-saving it as .docx.",
