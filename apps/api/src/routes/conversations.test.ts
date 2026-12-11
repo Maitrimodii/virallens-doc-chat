@@ -432,6 +432,49 @@ describe('versions and deletion in chat history', () => {
     expect(raw.rows[0].c).not.toContain('$1,200');
   });
 
+  it('saving an answer and deleting its document at the same moment do not deadlock', async () => {
+    // A delete locks the document, then the conversations scoped to it. Saving an answer
+    // used to lock the conversation, then the cited document: the opposite order.
+    const { agent } = await signUp(ctx.app, 'a@example.com');
+    const docId = await upload(agent, LEASE, 'lease.md');
+    await ingestAll();
+    const id = await newChat(agent, { documentIds: [docId] });
+
+    const deleter = await ctx.pool.connect();
+    let deleted: Promise<unknown> = Promise.resolve();
+    const original = ctx.llm.generateJson.bind(ctx.llm);
+    ctx.llm.generateJson = async (req) => {
+      // The delete's first step: it holds the document while the answer is being saved...
+      await deleter.query('BEGIN');
+      await deleter.query('SELECT id FROM documents WHERE id = $1 FOR UPDATE', [docId]);
+      deleted = (async () => {
+        await new Promise((r) => setTimeout(r, 300));
+        // ...then it needs the conversation, which the save must not be holding.
+        await deleter.query(
+          `UPDATE conversations SET document_scope = array_remove(document_scope, $1::uuid)
+           WHERE $1::uuid = ANY(document_scope)`,
+          [docId],
+        );
+        await deleter.query('DELETE FROM documents WHERE id = $1', [docId]);
+        await deleter.query('COMMIT');
+      })();
+      return original(req);
+    };
+    try {
+      ctx.llm.respondWith(answer('The monthly rent is $1,200 [1].'));
+      const res = await agent
+        .post(`/conversations/${id}/messages`)
+        .send({ content: 'What is the monthly rent?' });
+      await deleted; // a deadlock would abort one of the two
+      expect(res.status).toBe(201);
+      expect(res.body.assistantMessage).toMatchObject({ reason: 'source_deleted', citations: [] });
+    } finally {
+      ctx.llm.generateJson = original;
+      await deleter.query('ROLLBACK').catch(() => undefined);
+      deleter.release();
+    }
+  });
+
   it('deleting a conversation removes its messages', async () => {
     const { agent } = await signUp(ctx.app, 'a@example.com');
     await upload(agent, LEASE, 'lease.md');

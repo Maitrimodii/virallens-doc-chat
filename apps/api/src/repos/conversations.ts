@@ -226,13 +226,9 @@ export async function appendExchange(
   conversation: ConversationSummary;
 } | null> {
   return db.transaction(async (tx) => {
-    const [conv] = await tx
-      .select()
-      .from(conversations)
-      .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
-      .for('update');
-    if (!conv) return null;
-
+    // Lock order matters: documents first, then the conversation, the same order a document
+    // delete takes them (document, then the conversations scoped to it). The opposite order
+    // deadlocks when a document is deleted while an answer citing it is being saved.
     const citedIds = [...new Set(reply.citations.map((c) => c.documentId))];
     const live = citedIds.length
       ? await tx
@@ -241,6 +237,13 @@ export async function appendExchange(
           .where(and(eq(documents.userId, userId), inArray(documents.id, citedIds)))
           .for('share')
       : [];
+
+    const [conv] = await tx
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+      .for('update');
+    if (!conv) return null;
     const current = new Map(live.map((d) => [d.id, d.current]));
     // A cited document was deleted while this answer was being generated: drop the answer,
     // exactly as the delete would have if it had committed a moment later.
