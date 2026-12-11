@@ -19,6 +19,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const res = await fetch(`${apiBase()}/auth/me`, {
     headers: { cookie: `sid=${encodeURIComponent(sid)}` },
     cache: 'no-store',
+    // A hung API must not hang every page load: fail, and let app/error.tsx offer a retry.
+    signal: AbortSignal.timeout(10_000),
   });
   if (res.status === 401) return null;
   if (!res.ok) throw new Error(`session check failed: ${res.status}`);
