@@ -50,6 +50,10 @@ The monthly rent is $1,200, payable on the first day of each month.
 
 Pets are not allowed in the apartment without written permission from the landlord.`;
 
+const NOTICE = `# Rent notice
+
+Any change to the monthly rent requires sixty days of written notice to the tenant.`;
+
 const answer = (text: string, quote = 'The monthly rent is $1,200') => ({
   coverage: 'full',
   answer: text,
@@ -409,6 +413,65 @@ describe('versions and deletion in chat history', () => {
     const res = await ask(agent, id, 'What is the monthly rent?');
     expect(res.assistantMessage).toMatchObject({ outcome: 'abstained', reason: 'scope_empty' });
     expect(ctx.llm.requests).toHaveLength(1);
+  });
+
+  it('keeps a failed reply and its other passages when one passage\'s document is deleted', async () => {
+    const { agent } = await signUp(ctx.app, 'a@example.com');
+    const leaseId = await upload(agent, LEASE, 'lease.md');
+    const noticeId = await upload(agent, NOTICE, 'notice.md');
+    await ingestAll();
+    const id = await newChat(agent);
+    ctx.llm.respondWith(answer('The monthly rent is $9,999 [1].', 'The monthly rent is $9,999'));
+    const res = await ask(agent, id, 'What is the monthly rent?');
+    expect(res.assistantMessage).toMatchObject({
+      outcome: 'failed',
+      reason: 'unverifiable',
+      retryable: true,
+    });
+    const shown = res.assistantMessage.citations.map((c) => c.documentId);
+    expect(new Set(shown)).toEqual(new Set([leaseId, noticeId]));
+    expect(res.assistantMessage.citations.every((c) => c.quotes.length === 0)).toBe(true);
+
+    await agent.delete(`/documents/${leaseId}`).expect(204);
+
+    const detail = (await agent.get(`/conversations/${id}`).expect(200)).body.conversation;
+    const reply: ChatMessage = detail.messages[1];
+    expect(reply).toMatchObject({
+      content: res.assistantMessage.content,
+      outcome: 'failed',
+      reason: 'unverifiable',
+      retryable: true,
+    });
+    expect(reply.citations.length).toBeGreaterThan(0);
+    expect(reply.citations.every((c) => c.documentId === noticeId && !c.deleted)).toBe(true);
+    const raw = await ctx.pool.query(
+      `SELECT content || citations::text AS c FROM messages WHERE role = 'assistant'`,
+    );
+    expect(raw.rows[0].c).not.toContain('$1,200');
+    expect(raw.rows[0].c).not.toContain(leaseId);
+  });
+
+  it('a failed reply saved after its passage\'s document was deleted keeps only the others', async () => {
+    const { agent } = await signUp(ctx.app, 'a@example.com');
+    const leaseId = await upload(agent, LEASE, 'lease.md');
+    const noticeId = await upload(agent, NOTICE, 'notice.md');
+    await ingestAll();
+    const id = await newChat(agent);
+
+    const original = ctx.llm.generateJson.bind(ctx.llm);
+    ctx.llm.generateJson = async (req) => {
+      await agent.delete(`/documents/${leaseId}`).expect(204);
+      return original(req);
+    };
+    try {
+      ctx.llm.respondWith(answer('The monthly rent is $9,999 [1].', 'The monthly rent is $9,999'));
+      const res = await ask(agent, id, 'What is the monthly rent?');
+      expect(res.assistantMessage).toMatchObject({ outcome: 'failed', reason: 'unverifiable' });
+      expect(res.assistantMessage.citations.map((c) => c.documentId)).not.toContain(leaseId);
+      expect(res.assistantMessage.citations.map((c) => c.documentId)).toContain(noticeId);
+    } finally {
+      ctx.llm.generateJson = original;
+    }
   });
 
   it('drops the answer if the document is deleted while the answer is being generated', async () => {

@@ -288,9 +288,12 @@ export async function appendExchange(
     // A cited document was deleted while this answer was being generated: drop the answer,
     // exactly as the delete would have if it had committed a moment later.
     const sourceGone = reply.citations.some((c) => !current.has(c.documentId));
-    const stored: AssistantReply = sourceGone
-      ? { ...reply, content: SOURCE_DELETED_ANSWER, reason: 'source_deleted', citations: [] }
-      : reply;
+    const stored: AssistantReply = !sourceGone
+      ? reply
+      : reply.outcome === 'failed'
+        ? // Passages shown with a failure aren't an answer: just drop the deleted ones.
+          { ...reply, citations: reply.citations.filter((c) => current.has(c.documentId)) }
+        : { ...reply, content: SOURCE_DELETED_ANSWER, reason: 'source_deleted', citations: [] };
 
     const now = new Date();
     const [userRow] = await tx

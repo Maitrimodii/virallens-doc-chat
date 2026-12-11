@@ -14,6 +14,7 @@ import { IngestWorker } from '../ingest/worker.js';
 import { LocalDiskStorage } from '../storage/local.js';
 import { signUp, useTestApp } from '../test/harness.js';
 import {
+  FALLBACK_PASSAGES,
   MESSAGES,
   answerQuestion,
   citedIds,
@@ -201,7 +202,38 @@ describe('citation validation', () => {
     });
     const res = expectKind(await ask(user.id, 'What is the rent?', llm), 'failed');
     expect(res.reason).toBe('unverifiable');
-    expect(res.message).toBe(MESSAGES.unverifiable);
+    expect(res.message).toBe(MESSAGES.unverifiable_with_passages);
+  });
+
+  it('offers the most relevant passages, claiming nothing, when no answer can be verified', async () => {
+    const { agent, user } = await signUp(ctx.app, 'passages@example.com');
+    const docId = await upload(agent, LEASE, 'lease.md');
+    await ingestAll();
+    const llm = new FakeChatModel().respondWith({
+      coverage: 'full',
+      answer: 'Rent is $1,500 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,500' }], // not in the source
+    });
+    const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'failed');
+    expect(res).toMatchObject({ reason: 'unverifiable', retryable: true });
+    expect(res.passages!.length).toBeGreaterThan(0);
+    expect(res.passages!.length).toBeLessThanOrEqual(FALLBACK_PASSAGES);
+    expect(res.passages!.map((p) => p.n)).toEqual(res.passages!.map((_, i) => i + 1));
+    expect(res.passages![0]).toMatchObject({ documentId: docId, title: 'lease', quotes: [] });
+    // Most relevant first: the section that actually talks about rent.
+    expect(res.passages![0]!.snippet).toContain('$1,200');
+    // The rejected answer itself is never passed on.
+    expect(JSON.stringify(res)).not.toContain('$1,500');
+  });
+
+  it('offers no passages for failures that are not about verification', async () => {
+    const { agent, user } = await signUp(ctx.app, 'nopassages@example.com');
+    await upload(agent, LEASE, 'lease.md');
+    await ingestAll();
+    const llm = new FakeChatModel().respondWith(new GenerationError('unavailable', 'down'));
+    const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'failed');
+    expect(res.reason).toBe('temporary');
+    expect(res.passages).toBeUndefined();
   });
 
   it('rejects an answer with no citations at all', async () => {

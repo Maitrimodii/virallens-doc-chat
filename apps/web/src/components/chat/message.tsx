@@ -51,21 +51,73 @@ export function AssistantMessage({
     );
   }
   if (message.outcome === 'failed') {
+    const passages = message.citations;
     return (
-      <Notice tone="red" title={message.reason === 'temporary' ? 'Temporary problem' : 'No answer'}>
-        <p>{message.content}</p>
-        {message.retryable && onRetry && (
-          <Button size="sm" variant="secondary" className="mt-2" busy={retrying} onClick={onRetry}>
-            Try again
-          </Button>
+      <div className="space-y-3">
+        <Notice
+          tone="red"
+          title={
+            message.reason === 'temporary'
+              ? 'Temporary problem'
+              : passages.length > 0
+                ? 'No verified answer'
+                : 'No answer'
+          }
+        >
+          <p>{message.content}</p>
+          {message.retryable && onRetry && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              busy={retrying}
+              onClick={onRetry}
+            >
+              Try again
+            </Button>
+          )}
+        </Notice>
+        {passages.length > 0 && (
+          <section className="space-y-1.5" aria-label="Most relevant passages">
+            <p className="text-xs font-medium text-zinc-500">
+              Most relevant passages, as found (not an answer)
+            </p>
+            <ul className="space-y-1.5">
+              {passages.map((p) => (
+                <li key={p.n}>
+                  <button
+                    type="button"
+                    onClick={() => onCite(p)}
+                    className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                      isActiveIn(activeCitation, message.id, p.n)
+                        ? 'border-indigo-400 bg-indigo-50 dark:border-indigo-600 dark:bg-indigo-950'
+                        : 'border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
+                      <span className="truncate">{p.title}</span>
+                      {p.page != null && (
+                        <span className="shrink-0 text-zinc-500">p. {p.page}</span>
+                      )}
+                      {p.superseded && <Badge tone="amber">older version</Badge>}
+                    </span>
+                    {p.snippet && (
+                      <span className="mt-1 line-clamp-3 text-zinc-600 dark:text-zinc-400">
+                        {p.snippet}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
-      </Notice>
+      </div>
     );
   }
 
   const byNumber = new Map(message.citations.map((c) => [c.n, c]));
-  const isActive = (n: number) =>
-    activeCitation?.messageId === message.id && activeCitation.n === n;
+  const isActive = (n: number) => isActiveIn(activeCitation, message.id, n);
   const anyStale = message.citations.some((c) => c.superseded || c.deleted);
 
   return (
@@ -119,6 +171,14 @@ export function AssistantMessage({
       )}
     </div>
   );
+}
+
+function isActiveIn(
+  active: { messageId: string; n: number } | null,
+  messageId: string,
+  n: number,
+): boolean {
+  return active?.messageId === messageId && active.n === n;
 }
 
 function Notice({

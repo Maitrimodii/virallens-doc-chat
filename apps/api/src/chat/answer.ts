@@ -42,6 +42,11 @@ export type AnswerResult =
       reason: 'temporary' | 'configuration' | 'blocked' | 'unverifiable';
       retryable: boolean;
       message: string;
+      /**
+       * Unverifiable only: the most relevant retrieved passages, shown as they are so the user
+       * can read them. Nothing is claimed about them; there are no quotes.
+       */
+      passages?: Citation[];
     };
 
 export interface AnswerDeps {
@@ -74,6 +79,8 @@ export const MESSAGES = {
   blocked: 'The AI service declined to answer this question. Try rephrasing it.',
   unverifiable:
     "I couldn't produce an answer I could back up with citations from your documents. Please try again or rephrase the question.",
+  unverifiable_with_passages:
+    "I couldn't produce an answer I could back up with citations from your documents, so I won't give one. These passages looked most relevant: read them yourself, try again, or rephrase the question.",
 } as const;
 
 const SYSTEM = `You answer questions using ONLY the numbered sources provided.
@@ -284,6 +291,25 @@ function toCitations(answer: string, quotes: Quote[], chunks: RetrievedChunk[]):
   });
 }
 
+/** Passages shown with an unverifiable failure. Retrieval order: most relevant first. */
+export const FALLBACK_PASSAGES = 3;
+
+/** The top retrieved chunks, as they are: no quotes, because the answer was not trusted. */
+function toPassages(chunks: RetrievedChunk[]): Citation[] {
+  return chunks.slice(0, FALLBACK_PASSAGES).map((c, i) => ({
+    n: i + 1,
+    chunkId: c.chunkId,
+    documentId: c.documentId,
+    versionId: c.versionId,
+    versionNo: c.versionNo,
+    title: c.title,
+    page: c.pageStart,
+    section: c.sectionPath,
+    snippet: c.content.slice(0, 1500),
+    quotes: [],
+  }));
+}
+
 /** Maps an embedder or model error to a user-facing failure. Never "not found". */
 export function failure(err: unknown): AnswerResult {
   if (err instanceof AiConfigError) {
@@ -399,6 +425,16 @@ export async function generateAnswer(
       meta,
     };
   } catch (err) {
-    return failure(err);
+    const failed = failure(err);
+    // The model kept citing things the sources don't say. Showing what was retrieved is still
+    // useful, as long as it's presented as passages rather than an answer.
+    if (failed.kind === 'failed' && failed.reason === 'unverifiable' && chunks.length > 0) {
+      return {
+        ...failed,
+        message: MESSAGES.unverifiable_with_passages,
+        passages: toPassages(chunks),
+      };
+    }
+    return failed;
   }
 }

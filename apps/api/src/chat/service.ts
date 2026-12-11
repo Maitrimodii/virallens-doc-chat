@@ -31,7 +31,12 @@ function toReply(result: AnswerResult): AssistantReply {
         citations: [],
       };
     case 'failed':
-      return { content: result.message, outcome: 'failed', reason: result.reason, citations: [] };
+      return {
+        content: result.message,
+        outcome: 'failed',
+        reason: result.reason,
+        citations: result.passages ?? [],
+      };
   }
 }
 

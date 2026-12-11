@@ -9,11 +9,15 @@ import { Snippet } from './snippet';
 /** Side panel with the exact passage a citation points to. */
 export function CitationPanel({
   citation,
+  passage = false,
   onClose,
 }: {
   citation: CitationInfo;
+  /** A passage shown in place of an unverified answer, rather than a cited source. */
+  passage?: boolean;
   onClose: () => void;
 }) {
+  const label = passage ? `Passage ${citation.n}` : `Source ${citation.n}`;
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     closeRef.current?.focus();
@@ -28,13 +32,13 @@ export function CitationPanel({
 
   return (
     <aside
-      aria-label={`Source ${citation.n}`}
+      aria-label={label}
       className="flex h-full flex-col border-l border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950"
     >
       <div className="flex items-start justify-between gap-3 border-b border-zinc-200 p-4 dark:border-zinc-800">
         <div className="min-w-0 space-y-1">
           <p className="text-xs font-semibold tracking-wide text-indigo-600 uppercase dark:text-indigo-400">
-            Source {citation.n}
+            {label}
           </p>
           <h2 className="truncate font-medium" title={citation.title}>
             {citation.title}
@@ -61,8 +65,8 @@ export function CitationPanel({
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm">
         {citation.superseded && (
           <p className="rounded-lg bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
-            This answer came from version {citation.versionNo}. The document has been updated since,
-            so ask again to get an answer from the current version.
+            {passage ? 'This passage' : 'This answer'} came from version {citation.versionNo}. The
+            document has been updated since, so ask again to get an answer from the current version.
           </p>
         )}
         {citation.deleted ? (

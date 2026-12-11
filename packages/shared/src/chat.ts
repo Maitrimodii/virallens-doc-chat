@@ -96,6 +96,10 @@ export interface ChatMessage {
   reason: string | null;
   /** True when a failed answer may succeed if the question is asked again. */
   retryable: boolean;
+  /**
+   * Answered: the sources the answer cites. Failed (unverifiable): the most relevant passages,
+   * shown instead of an answer; they carry no quotes and back no claim.
+   */
   citations: CitationInfo[];
   createdAt: string;
 }

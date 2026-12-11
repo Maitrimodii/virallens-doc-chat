@@ -217,11 +217,21 @@ export async function deleteDocument(
     );
 
     // Answers derived from this document go with it: text, citations, snippets and titles.
+    // A failed reply's citations are passages shown in place of an answer: only those go.
+    const cites = sql`user_id = ${userId} AND citations @> ${JSON.stringify([{ documentId }])}::jsonb`;
     await tx.execute(sql`
       UPDATE messages
       SET content = ${SOURCE_DELETED_ANSWER}, citations = '[]'::jsonb, reason = 'source_deleted'
-      WHERE user_id = ${userId}
-        AND citations @> ${JSON.stringify([{ documentId }])}::jsonb
+      WHERE ${cites} AND outcome IS DISTINCT FROM 'failed'
+    `);
+    await tx.execute(sql`
+      UPDATE messages
+      SET citations = (
+        SELECT coalesce(jsonb_agg(p ORDER BY n), '[]'::jsonb)
+        FROM jsonb_array_elements(citations) WITH ORDINALITY AS e(p, n)
+        WHERE p->>'documentId' <> ${documentId}
+      )
+      WHERE ${cites} AND outcome = 'failed'
     `);
 
     await tx.execute(sql`

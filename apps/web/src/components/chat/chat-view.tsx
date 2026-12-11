@@ -31,7 +31,12 @@ export function ChatView({ id }: { id: string }) {
   const [pending, setPending] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [active, setActive] = useState<{ messageId: string; citation: CitationInfo } | null>(null);
+  // `passage`: shown with a failed answer, so it backs no claim.
+  const [active, setActive] = useState<{
+    messageId: string;
+    citation: CitationInfo;
+    passage: boolean;
+  } | null>(null);
   const [scopeError, setScopeError] = useState<string | null>(null);
   const asked = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -225,7 +230,9 @@ export function ChatView({ id }: { id: string }) {
                   key={m.id}
                   message={m}
                   activeCitation={active && { messageId: active.messageId, n: active.citation.n }}
-                  onCite={(c) => setActive({ messageId: m.id, citation: c })}
+                  onCite={(c) =>
+                    setActive({ messageId: m.id, citation: c, passage: m.outcome === 'failed' })
+                  }
                   retrying={pending !== null}
                   onRetry={
                     i === messages.length - 1 && questionBefore(i)
@@ -273,7 +280,11 @@ export function ChatView({ id }: { id: string }) {
             className="fixed inset-0 z-30 bg-black/30 lg:hidden"
           />
           <div className="fixed inset-y-0 right-0 z-40 w-full max-w-md lg:static lg:z-auto lg:w-96 lg:max-w-none lg:shrink-0">
-            <CitationPanel citation={active.citation} onClose={closePanel} />
+            <CitationPanel
+              citation={active.citation}
+              passage={active.passage}
+              onClose={closePanel}
+            />
           </div>
         </>
       )}
