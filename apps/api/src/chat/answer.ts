@@ -8,6 +8,7 @@ import {
 } from '../ai/types.js';
 import type { Database } from '../db/client.js';
 import type { Citation } from '../db/schema.js';
+import { neutraliseTags } from '../ai/untrusted.js';
 import { logger } from '../logger.js';
 import { retrieve, type RetrievedChunk } from '../retrieval/retrieve.js';
 
@@ -133,8 +134,8 @@ export function buildPrompt(question: string, chunks: RetrievedChunk[]): string 
       ]
         .filter(Boolean)
         .join(' ');
-      // Neutralise attempts to close the source tag from inside document text.
-      const body = c.content.replace(/<\/?source\b/gi, (t) => t.replace('<', '&lt;'));
+      // Document text must not be able to end <source> or <sources> and pose as instructions.
+      const body = neutraliseTags(c.content, ['source']);
       return `<source ${attrs}>\n${body}\n</source>`;
     })
     .join('\n');

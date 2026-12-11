@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ChatModel } from '../ai/types.js';
+import { neutraliseTags } from '../ai/untrusted.js';
 import type { HistoryTurn } from '../repos/conversations.js';
 
 /**
@@ -21,8 +22,7 @@ const schema = z.object({ question: z.string().trim().min(1).max(2000) });
 
 const MAX_TURN_CHARS = 1200;
 
-const neutralise = (s: string) =>
-  s.replace(/<\/?(conversation|turn)\b/gi, (t) => t.replace('<', '&lt;'));
+const neutralise = (s: string) => neutraliseTags(s, ['conversation', 'turn']);
 
 export function buildCondensePrompt(history: HistoryTurn[], question: string): string {
   const turns = history

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ChatModel } from '../ai/types.js';
+import { neutraliseTags } from '../ai/untrusted.js';
 import { logger } from '../logger.js';
 import type { Chunk } from './chunker.js';
 
@@ -36,7 +37,7 @@ export async function summarize(
   const prompt = [
     `Title: ${title}`,
     sections.length ? `Sections: ${sections.join('; ')}` : '',
-    `<document>\n${text.replaceAll('</document>', '</ document>')}\n</document>`,
+    `<document>\n${neutraliseTags(text, ['document'])}\n</document>`,
     'Return JSON with:',
     '- "summary": 2-4 plain sentences: what kind of document this is, who or what it concerns, and its main topics.',
     '- "suggestedQuestions": 3-5 short, specific questions this document can answer, phrased as the owner would ask them.',
