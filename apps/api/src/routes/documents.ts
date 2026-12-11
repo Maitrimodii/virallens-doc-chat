@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Router, type Request } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
@@ -42,11 +42,22 @@ export function documentsRouter(
 
   const tmpDir = path.join(os.tmpdir(), 'doc-chat-uploads');
   mkdirSync(tmpDir, { recursive: true });
-  const upload = multer({
+  const receive = multer({
     dest: tmpDir,
     limits: { fileSize: opts.maxUploadBytes, files: 1, fields: 5, fieldSize: 10_000 },
     defParamCharset: 'utf8',
   }).single('file');
+  /**
+   * Receives the file into a temp dir, and deletes it once the response is done, however the
+   * request ended: a handler that throws before withUpload (a bad title or id) would
+   * otherwise leave it on disk.
+   */
+  const upload: RequestHandler = (req, res, next) =>
+    receive(req, res, (err?: unknown) => {
+      const file = req.file;
+      if (file) res.on('close', () => void unlink(file.path).catch(() => undefined));
+      next(err);
+    });
 
   /** Runs the handler with the uploaded temp file, and always deletes the temp file. */
   async function withUpload<T>(

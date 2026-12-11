@@ -1,4 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
@@ -86,6 +87,21 @@ describe('uploading documents', () => {
     expect(storedFiles()).toEqual([]);
     expect(await ctx.db.select().from(documents)).toHaveLength(0);
     expect(ctx.enqueued).toEqual([]);
+  });
+
+  it('deletes the temp upload when the request is rejected before the file is used', async () => {
+    const tmp = path.join(os.tmpdir(), 'doc-chat-uploads');
+    const before = readdirSync(tmp).length;
+    const { agent } = await signUp(ctx.app, 'tmp@example.com');
+    // A title that's too long, and a malformed document id, both fail after multer has
+    // written the file but before the handler reaches the code that deletes it.
+    await upload(agent, makePdf('x'), 'a.pdf', 'x'.repeat(5000)).expect(400);
+    await agent
+      .post('/documents/not-a-uuid/versions')
+      .attach('file', makePdf('x'), 'a.pdf')
+      .expect(404);
+    await new Promise((r) => setTimeout(r, 50)); // deletion runs as the response closes
+    expect(readdirSync(tmp)).toHaveLength(before);
   });
 
   it('rejects a request with no file', async () => {
