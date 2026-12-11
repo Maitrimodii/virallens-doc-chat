@@ -12,14 +12,24 @@ export class TokenBudget {
       new Promise((r) => setTimeout(r, ms)),
   ) {}
 
-  async take(tokens: number): Promise<void> {
-    const want = Math.min(tokens, this.tokensPerMinute);
+  /**
+   * Records `tokens` as spent, first waiting until they fit in the window. A request bigger
+   * than the whole budget waits for an empty window and is recorded at its real size, so
+   * the calls after it wait their turn too.
+   *
+   * With `wait: false` the tokens are recorded without waiting: for a question someone is
+   * waiting on, which is tiny and shouldn't queue behind a document's batches.
+   */
+  async take(tokens: number, { wait = true }: { wait?: boolean } = {}): Promise<void> {
     for (;;) {
       const cutoff = this.now() - 60_000;
       while (this.used.length && this.used[0]!.at <= cutoff) this.used.shift();
       const inWindow = this.used.reduce((n, u) => n + u.tokens, 0);
-      if (inWindow + want <= this.tokensPerMinute) {
-        this.used.push({ at: this.now(), tokens: want });
+      const fits =
+        inWindow + tokens <= this.tokensPerMinute ||
+        (tokens > this.tokensPerMinute && inWindow === 0);
+      if (!wait || fits) {
+        this.used.push({ at: this.now(), tokens });
         return;
       }
       const oldest = this.used[0]!;

@@ -97,7 +97,11 @@ export class GeminiEmbedder implements Embedder {
       maxDelayMs: query ? QUERY_MAX_DELAY_MS : DOCUMENT_MAX_DELAY_MS,
       sleep: this.opts.sleep ?? defaultSleep,
     };
-    await this.budget.take(texts.reduce((n, t) => n + estimateTokens(t), 0));
+    // A question still counts against the budget, but doesn't queue behind ingestion.
+    await this.budget.take(
+      texts.reduce((n, t) => n + estimateTokens(t), 0),
+      { wait: !query },
+    );
     const send =
       this.opts.embed ?? ((params: EmbedContentParameters) => this.ai.models.embedContent(params));
     const res = await withRetry('embedding', policy, () =>

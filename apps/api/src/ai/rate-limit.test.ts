@@ -32,6 +32,45 @@ describe('TokenBudget', () => {
     );
     await budget.take(5000);
   });
+
+  /** A budget on a fake clock; `waits` records every sleep. */
+  function fakeBudget(perMinute: number) {
+    const clock = { now: 0 };
+    const waits: number[] = [];
+    const budget = new TokenBudget(
+      perMinute,
+      () => clock.now,
+      async (ms) => {
+        waits.push(ms);
+        clock.now += ms;
+      },
+    );
+    return { budget, clock, waits };
+  }
+
+  it('records an oversized request at its real size, so the next one waits', async () => {
+    const { budget, waits } = fakeBudget(1000);
+    await budget.take(4000); // fills an empty window on its own
+    expect(waits).toEqual([]);
+    await budget.take(10);
+    expect(waits).toEqual([60_000]); // before: it was recorded as 1000, i.e. under-counted
+  });
+
+  it('an oversized request waits for an empty window', async () => {
+    const { budget, waits } = fakeBudget(1000);
+    await budget.take(100);
+    await budget.take(4000);
+    expect(waits).toEqual([60_000]);
+  });
+
+  it('records without waiting when asked to', async () => {
+    const { budget, waits } = fakeBudget(1000);
+    await budget.take(1000);
+    await budget.take(20, { wait: false }); // a question: no queueing
+    expect(waits).toEqual([]);
+    await budget.take(1000); // but it still counts
+    expect(waits).toEqual([60_000]);
+  });
 });
 
 describe('embedding helpers', () => {

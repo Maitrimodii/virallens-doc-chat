@@ -10,14 +10,14 @@ const vectors = (n: number) => ({
 const timeoutError = () =>
   Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
 
-function harness(steps: (Error | 'ok')[]) {
+function harness(steps: (Error | 'ok')[], tokensPerMinute = 1_000_000) {
   const calls: EmbedContentParameters[] = [];
   const sleeps: number[] = [];
   const embedder = new GeminiEmbedder({
     apiKey: 'test',
     embedModel: 'embed',
     dimensions: DIM,
-    embedTokensPerMinute: 1_000_000,
+    embedTokensPerMinute: tokensPerMinute,
     sleep: async (ms) => void sleeps.push(ms),
     embed: async (params) => {
       calls.push(params);
@@ -49,5 +49,14 @@ describe('GeminiEmbedder', () => {
     await expect(embedder.embedQuery('q')).rejects.toBeInstanceOf(TransientAiError);
     expect(calls).toHaveLength(3); // 1 + 2 retries
     expect(Math.max(...sleeps)).toBeLessThanOrEqual(5_000); // not the 40s Gemini suggested
+  });
+
+  it("doesn't make a question wait behind document batches", async () => {
+    const { embedder, sleeps } = harness([], 100);
+    await embedder.embedDocuments(['word '.repeat(400)]); // fills the 100-token window
+    const started = Date.now();
+    await embedder.embedQuery('When is rent due?');
+    expect(Date.now() - started).toBeLessThan(1000); // the budget's own timer isn't faked
+    expect(sleeps).toEqual([]);
   });
 });
