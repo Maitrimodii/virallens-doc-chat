@@ -88,6 +88,24 @@ describe('parsePdf', () => {
     expect(tables((await parsePdf(new Uint8Array(pdf))).blocks)).toHaveLength(0);
   });
 
+  it('reads a two-column page column by column, not line by line across both', async () => {
+    const left =
+      'Background. The study followed four hundred households over two years. Each household recorded its energy use weekly. Most households used more energy in winter than in summer. Heating accounted for the largest share of the increase.';
+    const right =
+      'Results. Smart thermostats cut heating demand by eleven percent on average. The effect was largest in older homes with poor insulation. Households that checked the app daily saved the most. Savings persisted through the second winter.';
+    const pdf = await makeReportPdf([
+      { kind: 'heading', text: 'Home Energy Study' },
+      { kind: 'columns', left, right },
+    ]);
+    const { blocks } = await parsePdf(new Uint8Array(pdf));
+    const all = texts(blocks).replace(/\s+/g, ' ');
+    expect(blocks[0]).toMatchObject({ type: 'heading', text: 'Home Energy Study' });
+    // Each column reads as its own continuous text, the left one first.
+    expect(all).toContain(left);
+    expect(all).toContain(right);
+    expect(all.indexOf(left)).toBeLessThan(all.indexOf(right));
+  });
+
   it('drops running headers and page-number footers but keeps page numbers on blocks', async () => {
     const pdf = await makeReportPdf(
       [

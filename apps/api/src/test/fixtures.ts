@@ -98,7 +98,9 @@ export type PdfSpec =
   | { kind: 'heading'; text: string; size?: number }
   | { kind: 'paragraph'; text: string }
   | { kind: 'table'; columns: number[]; rows: string[][]; align?: ('left' | 'right')[] }
-  | { kind: 'pageBreak' };
+  | { kind: 'pageBreak' }
+  /** Two columns of prose side by side, as in a paper or newsletter. */
+  | { kind: 'columns'; left: string; right: string };
 
 /**
  * Builds a realistic PDF with pdfkit: A4 pages with a running header and a
@@ -134,6 +136,17 @@ export async function makeReportPdf(
       ensure(size * 2);
       doc.font('Helvetica-Bold').fontSize(size).text(item.text, 72, y, { lineBreak: false });
       y += size * 1.8;
+    } else if (item.kind === 'columns') {
+      doc.font('Helvetica').fontSize(10);
+      const width = 215;
+      const h = Math.max(
+        doc.heightOfString(item.left, { width }),
+        doc.heightOfString(item.right, { width }),
+      );
+      ensure(h + 10);
+      doc.text(item.left, 72, y, { width });
+      doc.text(item.right, 72 + width + 20, y, { width });
+      y += h + 12;
     } else if (item.kind === 'paragraph') {
       doc.font('Helvetica').fontSize(11);
       const h = doc.heightOfString(item.text, { width: 450 });

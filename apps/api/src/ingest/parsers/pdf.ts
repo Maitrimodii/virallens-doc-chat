@@ -71,12 +71,12 @@ export async function parsePdf(data: Uint8Array): Promise<ParsedDocument> {
     let pagesWithoutText = 0;
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
-      const height = page.getViewport({ scale: 1 }).height;
+      const { width, height } = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
       const runs = toRuns(content.items as TextItem[]);
       const chars = runs.reduce((n, r) => n + r.str.replace(/\s/g, '').length, 0);
       if (chars < MIN_CHARS_PER_PAGE) pagesWithoutText++;
-      for (const line of buildLines(runs))
+      for (const line of readingOrder(runs, width))
         lines.push({ ...line, page: p, relY: 1 - line.y / height });
       page.cleanup();
     }
@@ -106,6 +106,59 @@ function toRuns(items: TextItem[]): Run[] {
     runs.push({ str: it.str, x: x ?? 0, x1: (x ?? 0) + it.width, y: y ?? 0, size });
   }
   return runs;
+}
+
+/**
+ * Lines in reading order. Most pages are one column: lines top to bottom. A two-column page
+ * (a paper, a newsletter) read that way interleaves its columns line by line, so when there's
+ * a gutter, each column is read top to bottom, left then right. Text spanning the gutter
+ * (a title, a full-width figure caption) stays where it is and divides the page into bands.
+ */
+function readingOrder(runs: Run[], pageWidth: number): Omit<Line, 'page' | 'relY'>[] {
+  const gutter = findGutter(runs, pageWidth);
+  if (gutter === null) return buildLines(runs);
+  const spanning = buildLines(runs.filter((r) => r.x < gutter && r.x1 > gutter));
+  const left = buildLines(runs.filter((r) => r.x1 <= gutter));
+  const right = buildLines(runs.filter((r) => r.x >= gutter));
+
+  // Bands between spanning lines, top to bottom (pdf y grows upwards).
+  const cuts = spanning.map((l) => l.y).sort((a, b) => b - a);
+  const band = (y: number) => cuts.filter((c) => c > y).length;
+  const out: Omit<Line, 'page' | 'relY'>[] = [];
+  for (let b = 0; b <= cuts.length; b++) {
+    if (b > 0) out.push(...spanning.filter((l) => l.y === cuts[b - 1]));
+    out.push(...left.filter((l) => band(l.y) === b), ...right.filter((l) => band(l.y) === b));
+  }
+  return out;
+}
+
+/**
+ * The x of a column gutter, or null for a one-column page. A gutter is a vertical strip in
+ * the middle half of the page that (almost) no text crosses, with substantial prose on both
+ * sides. A table's columns are short cells, so a 2-column table isn't mistaken for one.
+ */
+function findGutter(runs: Run[], pageWidth: number): number | null {
+  const chars = (rs: Run[]) => rs.reduce((n, r) => n + r.str.length, 0);
+  const total = chars(runs);
+  if (total < 400) return null;
+  let best: { x: number; score: number } | null = null;
+  for (let x = pageWidth * 0.25; x <= pageWidth * 0.75; x += 2) {
+    const crossing = runs.filter((r) => r.x < x && r.x1 > x);
+    if (chars(crossing) > total * 0.05) continue;
+    const leftChars = chars(runs.filter((r) => r.x1 <= x));
+    const rightChars = chars(runs.filter((r) => r.x >= x));
+    const score = Math.min(leftChars, rightChars);
+    if (score >= total * 0.25 && (!best || score > best.score)) best = { x, score };
+  }
+  if (!best) return null;
+  const x = best.x;
+  // Both sides must read as prose: enough lines, of a typical prose length.
+  for (const side of [runs.filter((r) => r.x1 <= x), runs.filter((r) => r.x >= x)]) {
+    const lines = buildLines(side);
+    const avg = lines.reduce((n, l) => n + l.text.length, 0) / Math.max(1, lines.length);
+    if (lines.length < 5 || avg < 30) return null;
+  }
+  return x;
 }
 
 function buildLines(runs: Run[]): Omit<Line, 'page' | 'relY'>[] {
