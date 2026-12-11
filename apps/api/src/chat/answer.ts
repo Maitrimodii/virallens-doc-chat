@@ -90,6 +90,40 @@ type Reply = z.infer<typeof replySchema>;
 
 const CITATION = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 
+/** Anything in square brackets that holds a digit: a citation, well-formed or not. */
+const BRACKETED_NUMBER = /\[[^[\]\n]{0,40}?\d[^[\]\n]{0,40}?\]/g;
+const MAX_RANGE = 20;
+
+/**
+ * Rewrites the citation forms models sometimes use into [n] / [n, m], so they're validated
+ * like any other: "[1-3]" or "[1–3]" (a range), "[1; 2]", "[^4]", "[Source 5]". Before, these
+ * weren't recognised at all, so "[2-9]" reached the user pointing at sources never sent.
+ */
+export function normaliseCitations(answer: string): string {
+  return answer.replace(BRACKETED_NUMBER, (whole) => {
+    const inner = whole
+      .slice(1, -1)
+      .replace(/^\s*(\^|sources?\s*)/i, '')
+      .trim();
+    const ids: number[] = [];
+    for (const part of inner.split(/\s*[,;]\s*/)) {
+      const range = /^(\d+)\s*[-–—]\s*(\d+)$/.exec(part);
+      if (range) {
+        const [from, to] = [Number(range[1]), Number(range[2])];
+        if (to < from || to - from >= MAX_RANGE) return whole;
+        for (let n = from; n <= to; n++) ids.push(n);
+      } else if (/^\d+$/.test(part)) ids.push(Number(part));
+      else return whole; // not a citation after all; validation decides
+    }
+    return `[${ids.join(', ')}]`;
+  });
+}
+
+/** Bracketed numbers left that aren't citations in the accepted form. */
+function malformedCitations(answer: string): string[] {
+  return (answer.match(BRACKETED_NUMBER) ?? []).filter((m) => !/^\[\d+(?:\s*,\s*\d+)*\]$/.test(m));
+}
+
 /** All citation ids used in an answer, in order of first appearance. */
 export function citedIds(answer: string): number[] {
   const seen: number[] = [];
@@ -108,6 +142,9 @@ export function validateCitations(reply: Reply, sourceCount: number): void {
   if (reply.coverage === 'none') return;
   if (!reply.answer.trim())
     throw new GenerationError('invalid_schema', 'answer is empty but coverage is not none');
+  const malformed = malformedCitations(reply.answer);
+  if (malformed.length)
+    throw new GenerationError('invalid_citations', `malformed citations: ${malformed.join(' ')}`);
   const ids = citedIds(reply.answer);
   const invalid = ids.filter((n) => !Number.isInteger(n) || n < 1 || n > sourceCount);
   if (invalid.length)
@@ -135,7 +172,8 @@ export function buildPrompt(question: string, chunks: RetrievedChunk[]): string 
         .filter(Boolean)
         .join(' ');
       // Document text must not be able to end <source> or <sources> and pose as instructions.
-      const body = neutraliseTags(c.content, ['source']);
+      // Footnote markers in the document ("as shown in [3]") would read as our source ids.
+      const body = neutraliseTags(c.content, ['source']).replace(/\[(\d+)\]/g, '($1)');
       return `<source ${attrs}>\n${body}\n</source>`;
     })
     .join('\n');
@@ -247,8 +285,10 @@ export async function generateAnswer(
       prompt: buildPrompt(question, chunks),
       schema: replySchema,
       maxOutputTokens,
-      validate: (reply) => validateCitations(reply, chunks.length),
+      validate: (reply) =>
+        validateCitations({ ...reply, answer: normaliseCitations(reply.answer) }, chunks.length),
     });
+    const answer = normaliseCitations(data.answer);
     if (data.coverage === 'none') {
       return {
         kind: 'abstained',
@@ -259,8 +299,8 @@ export async function generateAnswer(
     }
     return {
       kind: 'answered',
-      answer: data.answer.trim(),
-      citations: toCitations(data.answer, chunks),
+      answer: answer.trim(),
+      citations: toCitations(answer, chunks),
       meta,
     };
   } catch (err) {

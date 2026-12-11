@@ -16,6 +16,7 @@ import {
   MESSAGES,
   answerQuestion,
   citedIds,
+  normaliseCitations,
   validateCitations,
   type AnswerResult,
 } from './answer.js';
@@ -211,6 +212,23 @@ describe('citation validation', () => {
     );
     expect(() => validateCitations({ coverage: 'none', answer: 'missing' }, 3)).not.toThrow();
   });
+
+  it('normalises other citation forms so they are validated too', () => {
+    expect(normaliseCitations('A [1-3]. B [2–4]. C [1; 2]. D [^4]. E [Source 5].')).toBe(
+      'A [1, 2, 3]. B [2, 3, 4]. C [1, 2]. D [4]. E [5].',
+    );
+    // Not citations, or not safely expandable: left for validation to judge.
+    expect(normaliseCitations('[x] [1-100] [3-1]')).toBe('[x] [1-100] [3-1]');
+    // An invented range is now caught (before, "[2-9]" wasn't seen as a citation at all).
+    const ranged = {
+      coverage: 'full' as const,
+      answer: normaliseCitations('Rent [1]. Fees [2-9].'),
+    };
+    expect(() => validateCitations(ranged, 3)).toThrow(/unknown source ids: 4, 5, 6, 7, 8, 9/);
+    expect(() =>
+      validateCitations({ coverage: 'full', answer: 'Rent [1]. Fees [p. 4].' }, 3),
+    ).toThrow(/malformed citations: \[p. 4\]/);
+  });
 });
 
 describe('model failures are never reported as "not found"', () => {
@@ -335,6 +353,17 @@ describe('retrieval boundaries', () => {
     expect(prompt.match(/<\/source>/g)).toHaveLength(1); // only our own closing tag
     expect(prompt).toContain('&lt;/source>');
     expect(prompt).not.toContain('<source id="9">');
+  });
+
+  it("rewrites a document's own footnote markers so they can't pass as source ids", async () => {
+    const { agent, user } = await signUp(ctx.app, 'footnote@example.com');
+    await upload(agent, 'The monthly rent is $1,200, as agreed in [3].', 'lease.txt');
+    await ingestAll();
+    const llm = new FakeChatModel().respondWith({ coverage: 'full', answer: 'It is $1,200 [1].' });
+    await ask(user.id, 'What is the monthly rent?', llm);
+    const prompt = promptOf(llm);
+    expect(prompt).toContain('as agreed in (3)');
+    expect(prompt).not.toContain('[3]');
   });
 
   it('document text cannot close the <sources> block either', async () => {
