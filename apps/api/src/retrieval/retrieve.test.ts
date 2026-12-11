@@ -56,6 +56,22 @@ describe('retrieve', () => {
     expect(res.bestSimilarity).not.toBeNull();
   });
 
+  it('without a query embedding, searches by keyword only and stays within the user', async () => {
+    const userId = await seed('kwonly@example.com', POLICY);
+    await seed('kwonly-other@example.com', POLICY.replace('INV-2024-0042', 'INV-9999-0001'));
+    const res = await retrieve(ctx.db, {
+      userId,
+      queryText: 'maintenance contract invoice',
+      queryEmbedding: null,
+      topK: 5,
+      minSimilarity: 0,
+    });
+    expect(res.chunks).toHaveLength(1);
+    expect(res.chunks[0]).toMatchObject({ keywordMatch: true, similarity: null });
+    expect(res.chunks[0]!.content).toContain('INV-2024-0042');
+    expect(res.bestSimilarity).toBeNull();
+  });
+
   it('copes with a stopword-only question', async () => {
     const userId = await seed('stop@example.com', POLICY);
     const q = 'what is the';

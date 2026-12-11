@@ -22,6 +22,10 @@ import { retrieve, type RetrievedChunk } from '../retrieval/retrieve.js';
  *              reply says the sources don't contain the answer.
  * - failed:    the embedder or model failed. Never reported as "not found": the user is
  *              told it's a temporary (or configuration) problem.
+ *
+ * If only the query embedding fails, search falls back to keywords. Finding nothing that
+ * way is still a failure, not "not found": the vector search that might have found it
+ * never ran.
  */
 
 export type AnswerResult =
@@ -311,12 +315,15 @@ export function failure(err: unknown): AnswerResult {
 }
 
 export async function answerQuestion(deps: AnswerDeps, input: AnswerInput): Promise<AnswerResult> {
-  let queryEmbedding: number[];
+  let queryEmbedding: number[] | null = null;
+  let embedError: unknown;
   try {
     queryEmbedding = await deps.embedder.embedQuery(input.question);
   } catch (err) {
-    logger.warn({ err }, 'query embedding failed');
-    return failure(err);
+    // A misconfigured embedder is reported as such; anything else degrades to keywords.
+    if (err instanceof AiConfigError) return failure(err);
+    logger.warn({ err }, 'query embedding failed; searching by keyword only');
+    embedError = err;
   }
 
   // Retrieval errors (e.g. the database is down) are not model failures: let them surface as a 500.
@@ -333,6 +340,7 @@ export async function answerQuestion(deps: AnswerDeps, input: AnswerInput): Prom
       searchable: retrieval.searchableDocuments,
       candidates: retrieval.chunks.length,
       bestSimilarity: retrieval.bestSimilarity,
+      keywordOnly: queryEmbedding === null,
     },
     'retrieval',
   );
@@ -340,6 +348,7 @@ export async function answerQuestion(deps: AnswerDeps, input: AnswerInput): Prom
     return { kind: 'abstained', reason: 'no_documents', message: MESSAGES.no_documents };
   }
   if (retrieval.chunks.length === 0) {
+    if (embedError !== undefined) return failure(embedError);
     // Nothing relevant: abstain WITHOUT calling the model.
     return {
       kind: 'abstained',

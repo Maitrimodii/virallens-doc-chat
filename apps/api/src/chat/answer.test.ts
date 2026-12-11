@@ -360,22 +360,48 @@ describe('model failures are never reported as "not found"', () => {
     expect(res.message).not.toMatch(/couldn't find|don't appear to contain/i);
   });
 
-  it('a query-embedding failure is a temporary error too, and the model is not called', async () => {
-    const userId = await setup('embedfail@example.com');
-    const llm = new FakeChatModel();
+  const brokenEmbedder = (err: Error) => {
     const broken = new FakeEmbedder();
     broken.embedQuery = async () => {
-      throw new TransientAiError('503');
+      throw err;
     };
-    expect(expectKind(await ask(userId, 'rent?', llm, { emb: broken }), 'failed').reason).toBe(
-      'temporary',
+    return broken;
+  };
+
+  it('a query-embedding outage falls back to keyword search', async () => {
+    const userId = await setup('embedfail-kw@example.com');
+    const llm = new FakeChatModel().respondWith({
+      coverage: 'full',
+      answer: 'The monthly rent is $1,200 [1].',
+      quotes: [{ source: 1, quote: 'The monthly rent is $1,200' }],
+    });
+    const emb = brokenEmbedder(new TransientAiError('429'));
+    const res = expectKind(
+      await ask(userId, 'What is the monthly rent?', llm, { emb }),
+      'answered',
     );
-    broken.embedQuery = async () => {
-      throw new AiConfigError('no key');
-    };
-    expect(expectKind(await ask(userId, 'rent?', llm, { emb: broken }), 'failed').reason).toBe(
-      'configuration',
+    expect(promptOf(llm)).toContain('$1,200');
+    expect(res.citations[0]!.section).toBe('Lease › Rent');
+  });
+
+  it('with no keyword match during an outage, the turn fails as temporary, not "not found"', async () => {
+    const userId = await setup('embedfail-none@example.com');
+    const llm = new FakeChatModel();
+    const emb = brokenEmbedder(new TransientAiError('503'));
+    const res = expectKind(
+      await ask(userId, 'quantum chromodynamics gluon confinement', llm, { emb }),
+      'failed',
     );
+    expect(res).toMatchObject({ reason: 'temporary', retryable: true });
+    expect(llm.requests).toHaveLength(0);
+  });
+
+  it('a misconfigured embedder is a configuration error, without searching or calling the model', async () => {
+    const userId = await setup('embedfail-config@example.com');
+    const llm = new FakeChatModel();
+    const emb = brokenEmbedder(new AiConfigError('no key'));
+    const res = expectKind(await ask(userId, 'What is the monthly rent?', llm, { emb }), 'failed');
+    expect(res.reason).toBe('configuration');
     expect(llm.requests).toHaveLength(0);
   });
 });

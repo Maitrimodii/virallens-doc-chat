@@ -11,6 +11,7 @@ import type { Database } from '../db/client.js';
  * Hybrid search: vector similarity finds paraphrases; full-text search finds exact
  * terms, names and numbers (common in tables). Results are merged with reciprocal rank
  * fusion. A candidate must clear the similarity floor OR match keywords to be used.
+ * Without a query embedding (the embedder is down), only keyword search runs.
  */
 
 export interface RetrievedChunk {
@@ -39,7 +40,8 @@ export interface RetrievalResult {
 export interface RetrieveInput {
   userId: string;
   queryText: string;
-  queryEmbedding: number[];
+  /** Null when the query couldn't be embedded: keyword search only. */
+  queryEmbedding: number[] | null;
   /** Restrict to these documents; undefined = all of the user's documents. */
   documentIds?: string[];
   topK: number;
@@ -51,7 +53,7 @@ const RRF_K = 60;
 
 export async function retrieve(db: Database, input: RetrieveInput): Promise<RetrievalResult> {
   const limit = input.candidates ?? 30;
-  const vector = `[${input.queryEmbedding.join(',')}]`;
+  const vector = input.queryEmbedding ? `[${input.queryEmbedding.join(',')}]` : null;
   const scope: SQL = input.documentIds
     ? sql`AND d.id = ANY(${`{${input.documentIds.join(',')}}`}::uuid[])`
     : sql``;
@@ -68,15 +70,17 @@ export async function retrieve(db: Database, input: RetrieveInput): Promise<Retr
     const searchableDocuments = Number(counted.rows[0]?.n ?? 0);
     if (searchableDocuments === 0) return { chunks: [], searchableDocuments, bestSimilarity: null };
 
-    const byVector = await tx.execute<{ id: string; sim: number }>(sql`
-      WITH v AS MATERIALIZED (
-        SELECT c.id, c.embedding <=> ${vector}::vector AS dist
-        FROM chunks c JOIN documents d ON d.current_version_id = c.version_id
-        WHERE ${owned} AND c.embedding IS NOT NULL
-        ORDER BY c.embedding <=> ${vector}::vector
-        LIMIT ${limit}
-      )
-      SELECT id, 1 - dist AS sim FROM v ORDER BY dist`);
+    const byVector = vector
+      ? await tx.execute<{ id: string; sim: number }>(sql`
+          WITH v AS MATERIALIZED (
+            SELECT c.id, c.embedding <=> ${vector}::vector AS dist
+            FROM chunks c JOIN documents d ON d.current_version_id = c.version_id
+            WHERE ${owned} AND c.embedding IS NOT NULL
+            ORDER BY c.embedding <=> ${vector}::vector
+            LIMIT ${limit}
+          )
+          SELECT id, 1 - dist AS sim FROM v ORDER BY dist`)
+      : { rows: [] as { id: string; sim: number }[] };
 
     // Any-term match (OR), ranked by cover density; stopwords are dropped by plainto_tsquery.
     const byKeyword = await tx.execute<{ id: string }>(sql`
