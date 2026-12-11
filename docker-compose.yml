@@ -11,7 +11,9 @@ services:
       POSTGRES_PASSWORD: doc_chat
       POSTGRES_DB: doc_chat
     ports:
-      - '5432:5432'
+      # Host-only: Docker's published ports bypass host firewalls, and these are default
+      # credentials. The api container reaches the db over the compose network.
+      - '127.0.0.1:5432:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
