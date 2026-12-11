@@ -144,10 +144,7 @@ export class IngestWorker implements IngestQueue {
     const permanent = err instanceof PermanentIngestError || err instanceof AiConfigError;
     if (!permanent && attempts < this.opts.maxAttempts) {
       const delay = this.opts.retryBaseMs * 4 ** (attempts - 1);
-      logger.warn(
-        { versionId, attempts, delay, err: (err as Error).message },
-        'ingestion failed, will retry',
-      );
+      logger.warn({ versionId, attempts, delay, err }, 'ingestion failed, will retry');
       await db
         .update(documentVersions)
         .set({
@@ -166,10 +163,7 @@ export class IngestWorker implements IngestQueue {
         : err instanceof AiConfigError
           ? CONFIG_FAILURE
           : GENERIC_FAILURE;
-    logger.warn(
-      { versionId, attempts, err: (err as Error).message },
-      'ingestion failed permanently',
-    );
+    logger.warn({ versionId, attempts, err }, 'ingestion failed permanently');
     await db
       .update(documentVersions)
       .set({ status: 'failed', error: message, lockedAt: null, progress: 0 })

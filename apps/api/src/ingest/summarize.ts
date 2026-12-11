@@ -61,7 +61,7 @@ export async function summarize(
         .map((q) => q.slice(0, 200)),
     };
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, 'document summary failed; continuing without it');
+    logger.warn({ err }, 'document summary failed; continuing without it');
     return null;
   }
 }

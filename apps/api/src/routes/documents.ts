@@ -6,7 +6,7 @@ import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
-import { MAX_TITLE_LENGTH } from '@virallens/shared';
+import { MAX_TITLE_LENGTH, noNul } from '@virallens/shared';
 import { currentUser, requireAuth } from '../auth/middleware.js';
 import { HttpError, notFound } from '../http/errors.js';
 import { idParam } from '../http/params.js';
@@ -18,7 +18,9 @@ import {
   type DocumentServiceDeps,
 } from '../documents/service.js';
 
-const uploadFields = z.object({ title: z.string().max(MAX_TITLE_LENGTH).optional() });
+const uploadFields = z.object({
+  title: z.string().max(MAX_TITLE_LENGTH).refine(noNul).optional(),
+});
 
 export function documentsRouter(
   deps: DocumentServiceDeps,

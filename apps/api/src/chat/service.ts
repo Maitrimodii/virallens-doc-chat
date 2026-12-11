@@ -85,7 +85,7 @@ async function runTurn(
     standalone = await condenseQuestion(deps.llm, history, question);
   } catch (err) {
     if (!isModelError(err)) throw err;
-    logger.warn({ err: (err as Error).message }, 'follow-up rewrite failed');
+    logger.warn({ err }, 'follow-up rewrite failed');
     return failure(err);
   }
 

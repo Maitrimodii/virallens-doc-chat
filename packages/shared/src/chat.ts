@@ -20,7 +20,16 @@ const documentScope = z
   .max(MAX_SCOPE_DOCUMENTS)
   .transform((ids) => [...new Set(ids)]);
 
-const title = z.string().trim().min(1).max(MAX_CONVERSATION_TITLE_LENGTH);
+/** Postgres text can't store NUL; reject it up front rather than fail (and log) a query. */
+export const noNul = (s: string) => !s.includes('\u0000');
+const NUL_MESSAGE = 'Remove the unsupported characters and try again.';
+
+const title = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_CONVERSATION_TITLE_LENGTH)
+  .refine(noNul, NUL_MESSAGE);
 
 export const createConversationSchema = z.object({
   title: title.optional(),
@@ -38,7 +47,8 @@ export const sendMessageSchema = z.object({
     .string()
     .trim()
     .min(1, 'Type a question.')
-    .max(MAX_QUESTION_LENGTH, `Questions can be at most ${MAX_QUESTION_LENGTH} characters.`),
+    .max(MAX_QUESTION_LENGTH, `Questions can be at most ${MAX_QUESTION_LENGTH} characters.`)
+    .refine(noNul, NUL_MESSAGE),
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
 

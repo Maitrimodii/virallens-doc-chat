@@ -196,7 +196,7 @@ export async function answerQuestion(deps: AnswerDeps, input: AnswerInput): Prom
   try {
     queryEmbedding = await deps.embedder.embedQuery(input.question);
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, 'query embedding failed');
+    logger.warn({ err }, 'query embedding failed');
     return failure(err);
   }
 

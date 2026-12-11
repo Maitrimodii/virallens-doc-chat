@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type pg from 'pg';
 import type { Database } from './db/client.js';
-import { logger } from './logger.js';
+import { logger, serializeErr } from './logger.js';
 import { sameOriginWrites } from './auth/middleware.js';
 import { errorHandler } from './http/errors.js';
 import { healthRouter } from './routes/health.js';
@@ -50,7 +50,13 @@ export function createApp({
   // One proxy hop: the Next.js server (or the hosting load balancer).
   app.set('trust proxy', 1);
   app.use(helmet());
-  app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
+  app.use(
+    pinoHttp({
+      logger,
+      serializers: { err: serializeErr },
+      autoLogging: { ignore: (req) => req.url === '/health' },
+    }),
+  );
   app.use(cookieParser());
   app.use(express.json({ limit: '100kb' }));
   app.use(sameOriginWrites);
