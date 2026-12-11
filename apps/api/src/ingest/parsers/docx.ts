@@ -30,6 +30,21 @@ export async function parseDocx(data: Buffer): Promise<ParsedDocument> {
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+/** Cells longer than this in a one- or two-column table mean it's used for layout. */
+const LAYOUT_CELL_CHARS = 600;
+
+const childrenTagged = (el: HTMLElement, ...tags: string[]) =>
+  el.childNodes.filter(
+    (n): n is HTMLElement =>
+      n.nodeType === 1 && tags.includes((n as HTMLElement).tagName?.toLowerCase()),
+  );
+
+/** A table's own rows, directly or inside thead/tbody/tfoot. */
+const directRows = (table: HTMLElement) => [
+  ...childrenTagged(table, 'tr'),
+  ...childrenTagged(table, 'thead', 'tbody', 'tfoot').flatMap((g) => childrenTagged(g, 'tr')),
+];
+
 function walk(el: HTMLElement, out: Block[]): void {
   const tag = el.tagName?.toLowerCase();
   const heading = tag?.match(/^h([1-6])$/);
@@ -39,12 +54,20 @@ function walk(el: HTMLElement, out: Block[]): void {
     return;
   }
   if (tag === 'table') {
-    const rows = el
-      .querySelectorAll('tr')
-      .map((tr) => tr.querySelectorAll('th,td').map((cell) => clean(cell.text)))
+    // Only this table's own rows and cells: a nested table's rows are part of its cell's
+    // text already, and listing them again would duplicate them.
+    const rows = directRows(el)
+      .map((tr) => childrenTagged(tr, 'th', 'td').map((cell) => clean(cell.text)))
       .filter((r) => r.some(Boolean));
     if (rows.length === 0) return;
-    const width = Math.max(...rows.map((r) => r.length));
+    const width = rows.reduce((w, r) => Math.max(w, r.length), 0);
+    // A layout table (a CV or form with whole sections in one or two columns) is prose.
+    const longest = rows.reduce((m, r) => r.reduce((n, c) => Math.max(n, c.length), m), 0);
+    if (width <= 2 && longest > LAYOUT_CELL_CHARS) {
+      for (const cell of rows.flat())
+        if (cell) out.push({ type: 'paragraph', text: cell, page: null });
+      return;
+    }
     const padded = rows.map((r) => [...r, ...Array<string>(width - r.length).fill('')]);
     const [header, ...body] = padded;
     if (body.length === 0)

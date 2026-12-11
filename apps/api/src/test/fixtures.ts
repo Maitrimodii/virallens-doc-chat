@@ -25,11 +25,16 @@ export function makePdf(text: string): Buffer {
   return Buffer.from(out, 'latin1');
 }
 
-export type DocxPart = string | { heading: string; level?: number } | { table: string[][] };
+export type DocxPart =
+  | string
+  | { heading: string; level?: number }
+  | { table: string[][] }
+  /** Body XML as-is, for structures the shorthand can't express (e.g. nested tables). */
+  | { xml: string };
 
 const xmlEscape = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const run = (t: string) => `<w:r><w:t xml:space="preserve">${xmlEscape(t)}</w:t></w:r>`;
+export const docxRun = (t: string) => `<w:r><w:t xml:space="preserve">${xmlEscape(t)}</w:t></w:r>`;
 
 /** A minimal valid .docx: strings are paragraphs; headings and tables are supported. */
 export async function makeDocx(parts: DocxPart[]): Promise<Buffer> {
@@ -68,12 +73,15 @@ export async function makeDocx(parts: DocxPart[]): Promise<Buffer> {
   );
   const body = parts
     .map((part) => {
-      if (typeof part === 'string') return `<w:p>${run(part)}</w:p>`;
+      if (typeof part === 'string') return `<w:p>${docxRun(part)}</w:p>`;
+      if ('xml' in part) return part.xml;
       if ('heading' in part) {
-        return `<w:p><w:pPr><w:pStyle w:val="Heading${part.level ?? 1}"/></w:pPr>${run(part.heading)}</w:p>`;
+        return `<w:p><w:pPr><w:pStyle w:val="Heading${part.level ?? 1}"/></w:pPr>${docxRun(part.heading)}</w:p>`;
       }
       const rows = part.table
-        .map((r) => `<w:tr>${r.map((c) => `<w:tc><w:p>${run(c)}</w:p></w:tc>`).join('')}</w:tr>`)
+        .map(
+          (r) => `<w:tr>${r.map((c) => `<w:tc><w:p>${docxRun(c)}</w:p></w:tc>`).join('')}</w:tr>`,
+        )
         .join('');
       return `<w:tbl>${rows}</w:tbl>`;
     })

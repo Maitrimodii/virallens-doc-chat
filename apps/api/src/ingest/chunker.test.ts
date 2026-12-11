@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Block } from './blocks.js';
-import { chunkBlocks, estimateTokens } from './chunker.js';
+import { chunkBlocks, estimateTokens, MAX_EMBED_TOKENS } from './chunker.js';
 
 const sentence = (i: number) =>
   `Clause ${i} says the tenant must do thing number ${i} before the due date.`;
@@ -105,5 +105,78 @@ describe('chunkBlocks', () => {
 
   it('estimates tokens at roughly four characters each', () => {
     expect(estimateTokens('abcd'.repeat(25))).toBe(25);
+  });
+
+  it('counts Chinese and Japanese characters as about a token each', () => {
+    expect(estimateTokens('日本語のテキスト')).toBe(8);
+    expect(estimateTokens('abcd日本')).toBe(3);
+  });
+
+  const para1 = (text: string): Block[] => [{ type: 'paragraph', text, page: null }];
+  /** maxTokens (700) plus up to overlapTokens (50) carried from the previous chunk. */
+  const LIMIT = 750;
+  const maxTokens = (text: string) =>
+    chunkBlocks(para1(text), { title: 'T' }).reduce((m, c) => Math.max(m, c.tokenCount), 0);
+
+  it('keeps CJK text with full-width punctuation within the chunk size', () => {
+    const text = '契約者は毎月一日までに家賃を支払わなければならない。'.repeat(200);
+    expect(maxTokens(text)).toBeLessThanOrEqual(LIMIT);
+  });
+
+  it('cuts text with no breaks at all (CJK without punctuation, base64) to size', () => {
+    const cjk = '契約者家賃支払'.repeat(1000);
+    const blob = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo'.repeat(600);
+    for (const text of [cjk, blob]) {
+      const chunks = chunkBlocks(para1(text), { title: 'T' });
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(Math.max(...chunks.map((c) => c.tokenCount))).toBeLessThanOrEqual(LIMIT);
+      expect(
+        chunks
+          .map((c) => c.content)
+          .join('')
+          .replace(/\s/g, ''),
+      ).toBe(text); // nothing lost
+    }
+  });
+
+  it('splits a table row too big for one chunk, keeping the header on each part', () => {
+    const huge = 'The tenant shall maintain the premises in good order. '.repeat(200);
+    const chunks = chunkBlocks(
+      [
+        {
+          type: 'table',
+          header: ['Clause', 'Text'],
+          rows: [
+            ['1', huge],
+            ['2', 'short'],
+          ],
+          page: 1,
+        },
+      ],
+      { title: 'T' },
+    );
+    expect(chunks.length).toBeGreaterThan(2);
+    for (const c of chunks) {
+      expect(c.content.startsWith('| Clause | Text |')).toBe(true);
+      expect(c.tokenCount).toBeLessThanOrEqual(700);
+    }
+  });
+
+  it('handles a table with a huge number of rows', () => {
+    const rows = Array.from({ length: 150_000 }, (_, i) => [String(i)]);
+    expect(() =>
+      chunkBlocks([{ type: 'table', header: ['n'], rows, page: null }], { title: 'T' }),
+    ).not.toThrow();
+  });
+
+  it('caps the embedded text, whatever the title and headings', () => {
+    const [chunk] = chunkBlocks(
+      [
+        { type: 'heading', level: 1, text: 'Heading '.repeat(2000), page: null },
+        { type: 'paragraph', text: 'Body text.', page: null },
+      ],
+      { title: 'Title '.repeat(2000) },
+    );
+    expect(estimateTokens(chunk!.embedText)).toBeLessThanOrEqual(MAX_EMBED_TOKENS);
   });
 });

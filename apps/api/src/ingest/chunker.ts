@@ -29,9 +29,46 @@ export interface ChunkOptions {
   overlapTokens?: number;
 }
 
-/** ~4 characters per token for English; good enough for sizing chunks. */
+/**
+ * Scripts written without spaces, where a token is about one character, not four: counting
+ * them at 4 characters per token under-counted Chinese or Japanese text about fourfold,
+ * making chunks too big for the embedding model and overrunning the per-minute budget.
+ */
+const WIDE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/gu;
+
+/** ~4 characters per token for English, ~1 per character for CJK; good enough for sizing. */
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+  const wide = text.match(WIDE)?.length ?? 0;
+  return Math.ceil((text.length - wide) / 4) + wide;
+}
+
+/** Most an embedded text may hold: gemini-embedding-001 accepts 2,048 tokens, less a margin. */
+export const MAX_EMBED_TOKENS = 1600;
+
+/** The longest prefix of `text` estimated at no more than `maxTokens`. */
+function prefixWithin(text: string, maxTokens: number): string {
+  let tokens = 0;
+  let i = 0;
+  for (const ch of text) {
+    tokens += WIDE.test(ch) ? 1 : 0.25;
+    WIDE.lastIndex = 0;
+    if (tokens > maxTokens) break;
+    i += ch.length;
+  }
+  return text.slice(0, i);
+}
+
+/** Cuts text with no usable break (a base64 blob, CJK without punctuation) into slices. */
+function hardSlices(text: string, maxTokens: number): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest) {
+    const part = prefixWithin(rest, maxTokens) || rest.slice(0, 1);
+    out.push(part);
+    rest = rest.slice(part.length);
+  }
+  return out;
 }
 
 interface Piece {
@@ -59,8 +96,8 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): Chunk[] {
     chunks.push({
       content,
       kind: 'text',
-      pageStart: pages.length ? Math.min(...pages) : null,
-      pageEnd: pages.length ? Math.max(...pages) : null,
+      pageStart: pages.length ? pages.reduce((a, b) => Math.min(a, b)) : null,
+      pageEnd: pages.length ? pages.reduce((a, b) => Math.max(a, b)) : null,
       sectionPath: section(),
       tokenCount: estimateTokens(content),
     });
@@ -101,7 +138,7 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): Chunk[] {
     }
     // table
     flush(false);
-    for (const content of tableChunks(block.header, block.rows, target)) {
+    for (const content of tableChunks(block.header, block.rows, target, max)) {
       chunks.push({
         content,
         kind: 'table',
@@ -117,15 +154,20 @@ export function chunkBlocks(blocks: Block[], opts: ChunkOptions): Chunk[] {
   return chunks.map((c, ord) => ({
     ...c,
     ord,
-    embedText: [opts.title, c.sectionPath].filter(Boolean).join(' › ') + '\n\n' + c.content,
+    // Capped, so a long title or heading can't push it past the embedding model's limit.
+    embedText: prefixWithin(
+      [opts.title, c.sectionPath].filter(Boolean).join(' › ') + '\n\n' + c.content,
+      MAX_EMBED_TOKENS,
+    ),
   }));
 }
 
-const SENTENCE = /(?<=[.!?])\s+(?=[\p{Lu}\p{N}"'(])/u;
+/** A sentence end: Western punctuation before a capital, or CJK full-width punctuation. */
+const SENTENCE = /(?<=[.!?])\s+(?=[\p{Lu}\p{N}"'(])|(?<=[。！？])\s*/u;
 
 function overlapTail(piece: Piece, overlapTokens: number): Piece | null {
   if (overlapTokens <= 0) return null;
-  const sentences = piece.text.split(SENTENCE);
+  const sentences = piece.text.split(SENTENCE).filter(Boolean);
   const picked: string[] = [];
   let tokens = 0;
   for (let i = sentences.length - 1; i >= 0; i--) {
@@ -150,6 +192,7 @@ function splitLong(text: string, maxTokens: number): string[] {
   let current = '';
   const units = text
     .split(SENTENCE)
+    .filter(Boolean)
     .flatMap((s) => (estimateTokens(s) > maxTokens ? wordSlices(s, maxTokens) : [s]));
   for (const unit of units) {
     if (current && estimateTokens(current) + estimateTokens(unit) > maxTokens) {
@@ -164,7 +207,9 @@ function splitLong(text: string, maxTokens: number): string[] {
 }
 
 function wordSlices(text: string, maxTokens: number): string[] {
-  const words = text.split(/\s+/);
+  const words = text
+    .split(/\s+/)
+    .flatMap((w) => (estimateTokens(w) > maxTokens ? hardSlices(w, maxTokens) : [w]));
   const out: string[] = [];
   let current: string[] = [];
   for (const w of words) {
@@ -180,24 +225,39 @@ function wordSlices(text: string, maxTokens: number): string[] {
 
 const escapeCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
-function tableChunks(header: string[], rows: string[][], targetTokens: number): string[] {
-  const width = Math.max(header.length, ...rows.map((r) => r.length));
+function tableChunks(
+  header: string[],
+  rows: string[][],
+  targetTokens: number,
+  maxTokens: number,
+): string[] {
+  const width = rows.reduce((w, r) => Math.max(w, r.length), header.length);
   const line = (cells: string[]) =>
     `| ${Array.from({ length: width }, (_, i) => escapeCell(cells[i] ?? '')).join(' | ')} |`;
-  const head = `${line(header)}\n| ${Array(width).fill('---').join(' | ')} |`;
+  let head = `${line(header)}\n| ${Array(width).fill('---').join(' | ')} |`;
+  // A huge header can't be repeated in every chunk: keep only what fits in a quarter.
+  if (estimateTokens(head) > maxTokens / 4) head = prefixWithin(head, maxTokens / 4);
   if (rows.length === 0) return [head];
+  const room = maxTokens - estimateTokens(head);
 
   const out: string[] = [];
   let current: string[] = [];
+  const emit = () => {
+    if (current.length) out.push([head, ...current].join('\n'));
+    current = [];
+  };
   for (const row of rows) {
     const rowLine = line(row);
-    const size = estimateTokens([head, ...current, rowLine].join('\n'));
-    if (current.length && size > targetTokens) {
-      out.push([head, ...current].join('\n'));
-      current = [];
+    // A single row too big for a chunk is split like a long paragraph, each part under the header.
+    if (estimateTokens(rowLine) > room) {
+      emit();
+      for (const part of splitLong(rowLine, room)) out.push(`${head}\n${part}`);
+      continue;
     }
+    const size = estimateTokens([head, ...current, rowLine].join('\n'));
+    if (current.length && size > targetTokens) emit();
     current.push(rowLine);
   }
-  out.push([head, ...current].join('\n'));
+  emit();
   return out;
 }
