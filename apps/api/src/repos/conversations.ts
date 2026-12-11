@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { SOURCE_DELETED_ANSWER } from '@virallens/shared';
 import type {
   ChatMessage,
@@ -85,16 +85,37 @@ export async function ownsAllDocuments(
   return row!.n === ids.length;
 }
 
+/** Cursor for the sidebar list: Postgres's own text of updated_at (microseconds) and the id. */
+const CONVERSATION_CURSOR = /^(.{10,40})\|([0-9a-f-]{36})$/i;
+
+/**
+ * Most recently active first, a page at a time. Keyset paging on (updated_at, id): stable
+ * and index-backed however deep the user scrolls. Null if the cursor is malformed.
+ */
 export async function listConversations(
   db: Database,
   userId: string,
-): Promise<ConversationSummary[]> {
+  page: { before?: string; limit: number },
+): Promise<{ conversations: ConversationSummary[]; nextCursor: string | null } | null> {
+  let after = sql`true`;
+  if (page.before) {
+    const m = CONVERSATION_CURSOR.exec(page.before);
+    if (!m || Number.isNaN(Date.parse(m[1]!))) return null;
+    after = sql`(${conversations.updatedAt}, ${conversations.id}) < (${m[1]}::timestamptz, ${m[2]}::uuid)`;
+  }
   const rows = await db
-    .select()
+    .select({ row: conversations, at: sql<string>`${conversations.updatedAt}::text` })
     .from(conversations)
-    .where(eq(conversations.userId, userId))
-    .orderBy(desc(conversations.updatedAt));
-  return rows.map(toSummary);
+    .where(and(eq(conversations.userId, userId), after))
+    .orderBy(desc(conversations.updatedAt), desc(conversations.id))
+    .limit(page.limit + 1);
+  const more = rows.length > page.limit;
+  const shown = rows.slice(0, page.limit);
+  const last = shown[shown.length - 1];
+  return {
+    conversations: shown.map((r) => toSummary(r.row)),
+    nextCursor: more && last ? `${last.at}|${last.row.id}` : null,
+  };
 }
 
 export async function findConversation(
@@ -155,19 +176,37 @@ export async function deleteConversation(
   return rows.length > 0;
 }
 
+/**
+ * A page of messages, oldest first: the latest `limit` before the cursor (or the latest of
+ * all). Null if the cursor is malformed.
+ */
 export async function listMessages(
   db: Database,
   userId: string,
   conversationId: string,
-): Promise<ChatMessage[]> {
-  const rows = await db
-    .select()
-    .from(messages)
-    .where(and(eq(messages.conversationId, conversationId), eq(messages.userId, userId)))
-    .orderBy(asc(messages.createdAt), asc(messages.role));
-  const cited = [...new Set(rows.flatMap((m) => m.citations.map((c) => c.documentId)))];
+  page: { before?: string; limit: number },
+): Promise<{ messages: ChatMessage[]; olderCursor: string | null } | null> {
+  let before = sql`true`;
+  if (page.before) {
+    if (!/^\d{1,18}$/.test(page.before)) return null;
+    before = sql`${messages.seq} < ${Number(page.before)}`;
+  }
+  const rows = (
+    await db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.conversationId, conversationId), eq(messages.userId, userId), before))
+      .orderBy(desc(messages.seq))
+      .limit(page.limit + 1)
+  ).reverse();
+  const more = rows.length > page.limit;
+  const shown = more ? rows.slice(1) : rows;
+  const cited = [...new Set(shown.flatMap((m) => m.citations.map((c) => c.documentId)))];
   const current = await currentVersionsOf(db, userId, cited);
-  return rows.map((m) => toChatMessage(m, current));
+  return {
+    messages: shown.map((m) => toChatMessage(m, current)),
+    olderCursor: more && shown[0] ? String(shown[0].seq) : null,
+  };
 }
 
 export interface HistoryTurn {
@@ -195,7 +234,7 @@ export async function recentHistory(
         sql`(${messages.role} = 'user' OR (${messages.outcome} = 'answered' AND ${messages.reason} IS NULL))`,
       ),
     )
-    .orderBy(desc(messages.createdAt), desc(messages.role))
+    .orderBy(desc(messages.seq))
     .limit(limit);
   return rows.reverse();
 }
@@ -268,7 +307,7 @@ export async function appendExchange(
         outcome: stored.outcome,
         reason: stored.reason,
         citations: stored.citations,
-        // Same timestamp as the question; ordering ties are broken by role ('user' < 'assistant').
+        // Same timestamp as the question; order comes from seq (inserted after the question).
         createdAt: now,
       })
       .returning();

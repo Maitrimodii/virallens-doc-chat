@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useOnVisible } from '@/lib/use-on-visible';
 import { api } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { Alert, Button, ConfirmDialog, Spinner, cx } from '@/components/ui';
@@ -16,7 +17,21 @@ function scopeLabel(ids: string[] | null): string {
 
 /** `onNavigate` lets the mobile drawer close itself when a conversation is picked. */
 export function ChatSidebar({ onNavigate }: { onNavigate?: () => void } = {}) {
-  const { conversations, conversationsError, removeConversation, reloadConversations } = useChat();
+  const {
+    conversations,
+    conversationsError,
+    removeConversation,
+    reloadConversations,
+    hasMoreConversations,
+    loadingMoreConversations,
+    loadMoreConversations,
+  } = useChat();
+  const nav = useRef<HTMLElement>(null);
+  const more = useOnVisible<HTMLLIElement>(
+    () => void loadMoreConversations(),
+    hasMoreConversations && !loadingMoreConversations && !conversationsError,
+    nav,
+  );
   const params = useParams<{ id?: string }>();
   const router = useRouter();
   const [deleting, setDeleting] = useState<{ id: string; title: string } | null>(null);
@@ -50,7 +65,11 @@ export function ChatSidebar({ onNavigate }: { onNavigate?: () => void } = {}) {
           + New chat
         </Link>
       </div>
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Conversations">
+      <nav
+        ref={nav}
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+        aria-label="Conversations"
+      >
         {conversationsError && (
           <Alert>
             {conversationsError}{' '}
@@ -112,6 +131,11 @@ export function ChatSidebar({ onNavigate }: { onNavigate?: () => void } = {}) {
               </li>
             );
           })}
+          {hasMoreConversations && (
+            <li ref={more} className="flex justify-center py-2 text-zinc-400">
+              {loadingMoreConversations && <Spinner className="size-4" />}
+            </li>
+          )}
         </ul>
       </nav>
       <ConfirmDialog

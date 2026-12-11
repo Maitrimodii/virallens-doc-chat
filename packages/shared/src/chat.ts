@@ -5,6 +5,16 @@ import { z } from 'zod';
 export const MAX_QUESTION_LENGTH = 2000;
 export const MAX_SCOPE_DOCUMENTS = 50;
 export const MAX_CONVERSATION_TITLE_LENGTH = 120;
+/** Messages per page when opening a chat or scrolling back. Even: an exchange is 2 messages. */
+export const MESSAGE_PAGE_SIZE = 50;
+/** Conversations per page in the sidebar. */
+export const CONVERSATION_PAGE_SIZE = 30;
+
+/** ?before=<cursor>&limit=<n> on paged lists. Cursors are opaque: pass back what you got. */
+export const pageQuerySchema = z.object({
+  before: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
 
 /**
  * Replaces an answer whose source document was deleted: the answer was derived from that
@@ -100,7 +110,23 @@ export interface ConversationSummary {
 }
 
 export interface ConversationDetail extends ConversationSummary {
+  /** The latest page of messages, oldest first. */
   messages: ChatMessage[];
+  /** Pass as ?before= to GET /conversations/:id/messages for older ones; null at the start. */
+  olderCursor: string | null;
+}
+
+/** GET /conversations/:id/messages?before=… */
+export interface MessagePage {
+  messages: ChatMessage[];
+  olderCursor: string | null;
+}
+
+/** GET /conversations?before=… : most recently active first. */
+export interface ConversationPage {
+  conversations: ConversationSummary[];
+  /** Pass as ?before= for the next page; null when there are no more. */
+  nextCursor: string | null;
 }
 
 export interface SendMessageResponse {

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   customType,
   index,
   integer,
@@ -196,6 +197,12 @@ export const messages = pgTable(
   'messages',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /**
+     * Total order of messages: a question and its answer are inserted in one transaction,
+     * under the conversation's row lock, so seq follows the conversation exactly. Timestamps
+     * can tie (two exchanges in one millisecond); seq can't. Also the cursor for paging.
+     */
+    seq: bigint('seq', { mode: 'number' }).generatedByDefaultAsIdentity().notNull(),
     conversationId: uuid('conversation_id')
       .notNull()
       .references(() => conversations.id, { onDelete: 'cascade' }),
@@ -211,7 +218,7 @@ export const messages = pgTable(
     ...timestamps,
   },
   (t) => [
-    index('messages_conversation_idx').on(t.conversationId, t.createdAt),
+    index('messages_conversation_seq_idx').on(t.conversationId, t.seq),
     // Deleting a document redacts the answers that cited it (citations @> [{documentId}]);
     // without this, every delete scanned the whole messages table.
     index('messages_citations_idx').using('gin', t.citations.op('jsonb_path_ops')),

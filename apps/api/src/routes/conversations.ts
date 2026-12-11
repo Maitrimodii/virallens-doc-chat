@@ -1,12 +1,15 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
+  CONVERSATION_PAGE_SIZE,
+  MESSAGE_PAGE_SIZE,
   createConversationSchema,
+  pageQuerySchema,
   sendMessageSchema,
   updateConversationSchema,
 } from '@virallens/shared';
 import { currentUser, requireAuth } from '../auth/middleware.js';
-import { notFound, parseOrThrow } from '../http/errors.js';
+import { HttpError, notFound, parseOrThrow } from '../http/errors.js';
 import { idParam } from '../http/params.js';
 import type { AnswerDeps } from '../chat/answer.js';
 import { sendMessage } from '../chat/service.js';
@@ -40,8 +43,20 @@ export function conversationsRouter(deps: AnswerDeps, opts: { chatRateLimit: num
       throw notFound('Document not found');
   }
 
+  const pageOf = (query: unknown, size: number) => {
+    const { before, limit } = parseOrThrow(pageQuerySchema, query ?? {});
+    return { before, limit: limit ?? size };
+  };
+  const badCursor = () => new HttpError(400, 'Invalid page cursor');
+
   router.get('/conversations', auth, async (req, res) => {
-    res.json({ conversations: await listConversations(deps.db, currentUser(req).id) });
+    const page = await listConversations(
+      deps.db,
+      currentUser(req).id,
+      pageOf(req.query, CONVERSATION_PAGE_SIZE),
+    );
+    if (!page) throw badCursor();
+    res.json(page);
   });
 
   router.post('/conversations', auth, async (req, res) => {
@@ -56,9 +71,19 @@ export function conversationsRouter(deps: AnswerDeps, opts: { chatRateLimit: num
     const id = idParam(req, 'id');
     const conversation = await findConversation(deps.db, userId, id);
     if (!conversation) throw notFound('Conversation not found');
-    res.json({
-      conversation: { ...conversation, messages: await listMessages(deps.db, userId, id) },
-    });
+    const page = await listMessages(deps.db, userId, id, { limit: MESSAGE_PAGE_SIZE });
+    res.json({ conversation: { ...conversation, ...page! } });
+  });
+
+  /** Older messages, for scrolling back through a long conversation. */
+  router.get('/conversations/:id/messages', auth, async (req, res) => {
+    const userId = currentUser(req).id;
+    const id = idParam(req, 'id');
+    const page = pageOf(req.query, MESSAGE_PAGE_SIZE);
+    if (!(await findConversation(deps.db, userId, id))) throw notFound('Conversation not found');
+    const result = await listMessages(deps.db, userId, id, page);
+    if (!result) throw badCursor();
+    res.json(result);
   });
 
   router.patch('/conversations/:id', auth, async (req, res) => {

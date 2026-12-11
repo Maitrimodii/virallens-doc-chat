@@ -5,12 +5,14 @@ import type {
   CitationInfo,
   ConversationDetail,
   ConversationSummary,
+  MessagePage,
   SendMessageResponse,
 } from '@virallens/shared';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '@/lib/api';
+import { useOnVisible } from '@/lib/use-on-visible';
 import { Alert, Spinner } from '@/components/ui';
 import { useChat } from './chat-context';
 import { CitationPanel } from './citation-panel';
@@ -32,20 +34,31 @@ export function ChatView({ id }: { id: string }) {
   const [active, setActive] = useState<{ messageId: string; citation: CitationInfo } | null>(null);
   const [scopeError, setScopeError] = useState<string | null>(null);
   const asked = useRef(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  /** Older messages exist before the first one shown; pass this to load them. */
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  /** Set while prepending, so the view stays on the message the reader was looking at. */
+  const keepPlace = useRef<{ height: number; top: number } | null>(null);
+  const shownEnd = useRef<{ lastId: string | undefined; pending: string | null }>({
+    lastId: undefined,
+    pending: null,
+  });
 
   useEffect(() => {
     // The page remounts this view per conversation (key={id}), so there's no state to reset.
     let cancelled = false;
     api
       .get<{ conversation: ConversationDetail }>(`/conversations/${id}`)
-      .then(({ conversation: { messages: msgs, ...summary } }) => {
+      .then(({ conversation: { messages: msgs, olderCursor: older, ...summary } }) => {
         if (cancelled) return;
         // Cache Components re-runs this when the page is shown again: a load that failed
         // earlier (the API was restarting) must not keep showing its error once this succeeds.
         setLoadError(null);
         setConversation(summary);
         setMessages(msgs);
+        setOlderCursor(older);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -90,9 +103,48 @@ export function ChatView({ id }: { id: string }) {
     void send(ask);
   }, [ask, conversation, id, router, send]);
 
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, pending]);
+  const loadOlder = useCallback(async () => {
+    const el = scroller.current;
+    if (!olderCursor || !el) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await api.get<MessagePage>(
+        `/conversations/${id}/messages?before=${encodeURIComponent(olderCursor)}`,
+      );
+      keepPlace.current = { height: el.scrollHeight, top: el.scrollTop };
+      setMessages((m) => {
+        const seen = new Set(m.map((x) => x.id));
+        return [...page.messages.filter((x) => !seen.has(x.id)), ...m];
+      });
+      setOlderCursor(page.olderCursor);
+    } catch (err) {
+      setOlderError((err as Error).message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [id, olderCursor]);
+
+  const top = useOnVisible<HTMLDivElement>(
+    () => void loadOlder(),
+    olderCursor !== null && !loadingOlder && !olderError,
+    scroller,
+  );
+
+  // Before paint: after older messages are prepended, keep the reader where they were; when a
+  // message is added at the end (or the pending answer appears), follow it to the bottom.
+  const lastId = messages.at(-1)?.id;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (keepPlace.current) {
+      el.scrollTop = el.scrollHeight - keepPlace.current.height + keepPlace.current.top;
+      keepPlace.current = null;
+    } else if (lastId !== shownEnd.current.lastId || pending !== shownEnd.current.pending) {
+      el.scrollTop = el.scrollHeight;
+    }
+    shownEnd.current = { lastId, pending };
+  }, [messages, lastId, pending]);
 
   async function changeScope(documentIds: string[] | null) {
     setScopeError(null);
@@ -143,8 +195,23 @@ export function ChatView({ id }: { id: string }) {
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+            {olderCursor !== null && (
+              <div ref={top} className="flex justify-center text-sm text-zinc-400">
+                {olderError ? (
+                  <button
+                    type="button"
+                    onClick={() => void loadOlder()}
+                    className="text-indigo-600 hover:underline"
+                  >
+                    Couldn&apos;t load earlier messages. Try again
+                  </button>
+                ) : (
+                  <Spinner className="size-4" />
+                )}
+              </div>
+            )}
             {messages.length === 0 && !pending && (
               <p className="py-10 text-center text-sm text-zinc-500">
                 Ask anything about your documents. Every answer cites the passages it came from.
@@ -174,7 +241,6 @@ export function ChatView({ id }: { id: string }) {
                 <PendingAnswer />
               </>
             )}
-            <div ref={bottom} />
           </div>
         </div>
 
