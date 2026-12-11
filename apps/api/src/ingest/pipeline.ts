@@ -4,7 +4,7 @@ import type { Database } from '../db/client.js';
 import { chunks as chunksTable, documentVersions, documents } from '../db/schema.js';
 import type { Storage } from '../storage/index.js';
 import { PermanentIngestError } from './blocks.js';
-import { chunkBlocks } from './chunker.js';
+import { chunkBlocks, type Chunk } from './chunker.js';
 import { parseDocument } from './parsers/index.js';
 import { summarize } from './summarize.js';
 
@@ -16,6 +16,8 @@ export interface PipelineDeps {
 }
 
 const INSERT_BATCH = 200;
+/** Chunks embedded (and then stored) per step. */
+const EMBED_BATCH = 50;
 
 async function readAll(stream: NodeJS.ReadableStream): Promise<Buffer> {
   const parts: Buffer[] = [];
@@ -89,8 +91,7 @@ export async function ingestVersion(deps: PipelineDeps, lease: Lease): Promise<b
   const { version, title } = row;
 
   await heartbeat(db, lease, { status: 'parsing', progress: 5 });
-  const data = await readAll(await deps.storage.get(version.storageKey));
-  const parsed = await parseDocument(version.mimeType, data);
+  const parsed = await parseStored(deps, version.storageKey, version.mimeType);
   const chunks = chunkBlocks(parsed.blocks, { title });
   if (chunks.length === 0) {
     throw new PermanentIngestError(
@@ -103,26 +104,65 @@ export async function ingestVersion(deps: PipelineDeps, lease: Lease): Promise<b
     progress: 15,
     pageCount: parsed.pageCount,
   });
-  const batches = Math.max(1, Math.ceil(chunks.length / 50));
-  let done = 0;
-  const vectors = await deps.embedder.embedDocuments(
-    chunks.map((c) => c.embedText),
-    async () => {
-      done++;
-      await heartbeat(db, lease, { progress: 15 + Math.round((70 * done) / batches) });
-    },
-  );
 
-  // Retries start clean: drop anything a previous attempt stored for this version. One
-  // transaction, holding the version row, so two runs can never interleave their chunks.
-  // Lock order: the document before the version, as a document delete does (it locks the
-  // document, then cascades to versions). Inserting chunks needs a key-share lock on the
-  // document anyway; holding the version while waiting for it would deadlock with a delete.
-  await db.transaction(async (tx) => {
+  // Each batch is stored as soon as it's embedded, so a retry (after a rate limit or a
+  // network error) only embeds what's missing instead of the whole document again. A version
+  // isn't searchable until activated, so partial chunks are never seen. Chunking is
+  // deterministic: a stored chunk is reused if it's the same chunk (ord, section, content).
+  const kept = await keepStoredChunks(db, lease, version.documentId, chunks);
+  const missing = chunks.filter((c) => !kept.has(c.ord));
+  for (let i = 0; i < missing.length; i += EMBED_BATCH) {
+    const batch = missing.slice(i, i + EMBED_BATCH);
+    const vectors = await deps.embedder.embedDocuments(batch.map((c) => c.embedText));
+    await storeChunks(db, lease, version, batch, vectors);
+    const done = kept.size + i + batch.length;
+    await heartbeat(db, lease, { progress: 15 + Math.round((75 * done) / chunks.length) });
+  }
+
+  await heartbeat(db, lease, { progress: 90 });
+
+  const overview = await summarize(deps.llm, title, chunks);
+  return activate(db, version.documentId, lease, version.versionNo, overview);
+}
+
+/** Reads and parses the stored file. Both are deterministic: a retry can't fix a failure. */
+async function parseStored(deps: PipelineDeps, storageKey: string, mimeType: string) {
+  let data: Buffer;
+  try {
+    data = await readAll(await deps.storage.get(storageKey));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new PermanentIngestError('The uploaded file is missing. Please upload it again.');
+    }
+    throw err; // storage may be briefly unavailable: worth a retry
+  }
+  try {
+    return await parseDocument(mimeType, data);
+  } catch (err) {
+    if (err instanceof PermanentIngestError) throw err;
+    throw new PermanentIngestError(
+      "This file couldn't be read. It may be damaged; try re-saving or exporting it again.",
+    );
+  }
+}
+
+/**
+ * Runs `fn` holding this run's claim on the version. Lock order: the document before the
+ * version, as a document delete does (it locks the document, then cascades to versions).
+ * Inserting chunks needs a key-share lock on the document anyway; holding the version while
+ * waiting for it would deadlock with a delete.
+ */
+async function whileOwned<T>(
+  db: Database,
+  lease: Lease,
+  documentId: string,
+  fn: (tx: Parameters<Parameters<Database['transaction']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
     const doc = await tx
       .select({ id: documents.id })
       .from(documents)
-      .where(eq(documents.id, version.documentId))
+      .where(eq(documents.id, documentId))
       .for('key share');
     if (doc.length === 0) throw new LeaseLostError();
     const owned = await tx
@@ -131,29 +171,65 @@ export async function ingestVersion(deps: PipelineDeps, lease: Lease): Promise<b
       .where(ownedBy(lease))
       .for('update');
     if (owned.length === 0) throw new LeaseLostError();
-    await tx.delete(chunksTable).where(eq(chunksTable.versionId, versionId));
-    for (let i = 0; i < chunks.length; i += INSERT_BATCH) {
-      await tx.insert(chunksTable).values(
-        chunks.slice(i, i + INSERT_BATCH).map((c, k) => ({
-          versionId,
-          documentId: version.documentId,
-          userId: version.userId,
-          ord: c.ord,
-          content: c.content,
-          kind: c.kind,
-          pageStart: c.pageStart,
-          pageEnd: c.pageEnd,
-          sectionPath: c.sectionPath,
-          tokenCount: c.tokenCount,
-          embedding: vectors[i + k]!,
-        })),
-      );
-    }
+    return fn(tx);
   });
-  await heartbeat(db, lease, { progress: 90 });
+}
 
-  const overview = await summarize(deps.llm, title, chunks);
-  return activate(db, version.documentId, lease, version.versionNo, overview);
+/** Keeps the chunks an earlier attempt stored that match this chunking; deletes the rest. */
+async function keepStoredChunks(
+  db: Database,
+  lease: Lease,
+  documentId: string,
+  chunks: Chunk[],
+): Promise<Set<number>> {
+  return whileOwned(db, lease, documentId, async (tx) => {
+    const stored = await tx
+      .select({
+        id: chunksTable.id,
+        ord: chunksTable.ord,
+        content: chunksTable.content,
+        sectionPath: chunksTable.sectionPath,
+      })
+      .from(chunksTable)
+      .where(eq(chunksTable.versionId, lease.versionId));
+    const kept = new Set<number>();
+    const stale: string[] = [];
+    for (const row of stored) {
+      const c = chunks[row.ord];
+      if (c && !kept.has(row.ord) && c.content === row.content && c.sectionPath === row.sectionPath)
+        kept.add(row.ord);
+      else stale.push(row.id);
+    }
+    for (let i = 0; i < stale.length; i += INSERT_BATCH)
+      await tx.delete(chunksTable).where(inArray(chunksTable.id, stale.slice(i, i + INSERT_BATCH)));
+    return kept;
+  });
+}
+
+async function storeChunks(
+  db: Database,
+  lease: Lease,
+  version: { documentId: string; userId: string },
+  batch: Chunk[],
+  vectors: number[][],
+) {
+  await whileOwned(db, lease, version.documentId, async (tx) => {
+    await tx.insert(chunksTable).values(
+      batch.map((c, k) => ({
+        versionId: lease.versionId,
+        documentId: version.documentId,
+        userId: version.userId,
+        ord: c.ord,
+        content: c.content,
+        kind: c.kind,
+        pageStart: c.pageStart,
+        pageEnd: c.pageEnd,
+        sectionPath: c.sectionPath,
+        tokenCount: c.tokenCount,
+        embedding: vectors[k]!,
+      })),
+    );
+  });
 }
 
 /**

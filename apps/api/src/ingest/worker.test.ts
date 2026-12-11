@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { FakeChatModel, FakeEmbedder } from '../ai/fake.js';
@@ -218,6 +219,68 @@ describe('ingestion', () => {
     expect(v).toMatchObject({ status: 'failed', attempts: 2 });
     expect(v.error).toMatch(/try uploading the file again/);
     expect(v.error).not.toMatch(/still down/); // internal details are not shown to users
+  });
+
+  /** A Markdown file of `n` sections: one chunk each, so more than one embedding batch. */
+  const sections = (n: number) =>
+    Buffer.from(
+      Array.from({ length: n }, (_, i) => `# Section ${i}\n\nRule ${i} applies on day ${i}.`).join(
+        '\n\n',
+      ),
+    );
+
+  /** Fails the `nth` embedding call (counting from 1) of every attempt listed, else embeds. */
+  function flakyEmbedder(failOn: (call: number) => boolean) {
+    const embedder = new FakeEmbedder();
+    const embedded: string[] = [];
+    let call = 0;
+    const original = embedder.embedDocuments.bind(embedder);
+    embedder.embedDocuments = async (texts, onBatch) => {
+      if (failOn(++call)) throw new TransientAiError('rate limited');
+      embedded.push(...texts);
+      return original(texts, onBatch);
+    };
+    return { embedder, embedded };
+  }
+
+  it('a retry embeds only the chunks the failed attempt did not store', async () => {
+    const { embedder, embedded } = flakyEmbedder((call) => call === 2); // 2nd batch, 1st attempt
+    const { worker } = setup({}, embedder);
+    const { agent } = await signUp(ctx.app, 'resume@example.com');
+    const doc = await uploadDoc(agent, sections(120), 'rules.md');
+    const id = doc.latestVersion.id;
+
+    await worker.runOnce();
+    expect(await version(id)).toMatchObject({ status: 'queued' });
+    expect(await chunkCount(id)).toBe(50); // the first batch was kept
+    await worker.runOnce();
+
+    expect(await version(id)).toMatchObject({ status: 'ready', attempts: 2 });
+    expect(await chunkCount(id)).toBe(120);
+    expect(embedded).toHaveLength(120); // before: 50 + 120, the whole document again
+    expect(new Set(embedded).size).toBe(120);
+  });
+
+  it('a version that finally fails keeps none of its chunks', async () => {
+    const { embedder } = flakyEmbedder((call) => call % 2 === 0); // every 2nd batch fails
+    const { worker } = setup({ maxAttempts: 2 }, embedder);
+    const { agent } = await signUp(ctx.app, 'partial@example.com');
+    const doc = await uploadDoc(agent, sections(200), 'rules.md');
+    await worker.runOnce();
+    await worker.runOnce();
+    expect(await version(doc.latestVersion.id)).toMatchObject({ status: 'failed' });
+    expect(await chunkCount(doc.latestVersion.id)).toBe(0);
+  });
+
+  it('fails at once, not after every retry, when the stored file is missing', async () => {
+    const { worker } = setup();
+    const { agent } = await signUp(ctx.app, 'missing@example.com');
+    const doc = await uploadDoc(agent, await leasePdf('$1'));
+    rmSync(ctx.storageDir, { recursive: true, force: true });
+    await worker.runOnce();
+    const v = await version(doc.latestVersion.id);
+    expect(v).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(v.error).toMatch(/file is missing/);
   });
 
   it('fails immediately on an AI configuration problem', async () => {

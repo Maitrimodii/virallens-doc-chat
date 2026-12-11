@@ -171,7 +171,8 @@ export class IngestWorker implements IngestQueue {
         .where(ownedBy(lease))
         .for('update');
       if (!row) return false;
-      await tx.delete(chunks).where(eq(chunks.versionId, versionId));
+      // A retry keeps the chunks already embedded and stored, and embeds only the rest.
+      if (!retry) await tx.delete(chunks).where(eq(chunks.versionId, versionId));
       await tx
         .update(documentVersions)
         .set(
@@ -196,17 +197,26 @@ export class IngestWorker implements IngestQueue {
 
   /** Re-queues jobs whose worker died mid-way (no heartbeat), or fails them if out of attempts. */
   async recoverStale(): Promise<number> {
-    const res = await this.deps.db.execute(sql`
-      UPDATE document_versions
-      SET status = CASE WHEN attempts >= ${this.opts.maxAttempts} THEN 'failed'::version_status ELSE 'queued'::version_status END,
-          error = CASE WHEN attempts >= ${this.opts.maxAttempts} THEN ${GENERIC_FAILURE} ELSE NULL END,
-          locked_at = NULL,
-          progress = 0,
-          next_attempt_at = now()
-      WHERE status IN ('parsing', 'embedding')
-        AND locked_at < now() - ${`${this.opts.staleAfterMs} milliseconds`}::interval
+    // Re-queued jobs keep their stored chunks (the retry reuses them); failed ones lose them.
+    const res = await this.deps.db.execute<{ recovered: number }>(sql`
+      WITH recovered AS (
+        UPDATE document_versions
+        SET status = CASE WHEN attempts >= ${this.opts.maxAttempts} THEN 'failed'::version_status ELSE 'queued'::version_status END,
+            error = CASE WHEN attempts >= ${this.opts.maxAttempts} THEN ${GENERIC_FAILURE} ELSE NULL END,
+            locked_at = NULL,
+            progress = 0,
+            next_attempt_at = now()
+        WHERE status IN ('parsing', 'embedding')
+          AND locked_at < now() - ${`${this.opts.staleAfterMs} milliseconds`}::interval
+        RETURNING id, status
+      ), dropped AS (
+        DELETE FROM chunks
+        WHERE version_id IN (SELECT id FROM recovered WHERE status = 'failed')
+      )
+      SELECT count(*)::int AS recovered FROM recovered
     `);
-    if (res.rowCount) logger.warn({ count: res.rowCount }, 'recovered stale ingestion jobs');
-    return res.rowCount ?? 0;
+    const count = res.rows[0]?.recovered ?? 0;
+    if (count) logger.warn({ count }, 'recovered stale ingestion jobs');
+    return count;
   }
 }
