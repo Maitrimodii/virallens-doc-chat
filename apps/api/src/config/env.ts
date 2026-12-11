@@ -71,14 +71,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     COOKIE_SECURE: parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production',
   };
   if (env.STORAGE_DRIVER === 's3') {
-    for (const key of [
-      'S3_ENDPOINT',
-      'S3_BUCKET',
-      'S3_ACCESS_KEY_ID',
-      'S3_SECRET_ACCESS_KEY',
-    ] as const) {
-      if (!env[key]) throw new Error(`${key} is required when STORAGE_DRIVER=s3`);
-    }
+    // Reserved for the hosted deployment (S3_* settings are kept for it); fail at config time
+    // with a clear reason instead of when storage is first created.
+    throw new Error(
+      'STORAGE_DRIVER=s3 is not implemented yet. Use STORAGE_DRIVER=local with a persistent volume.',
+    );
   }
   return env;
 }

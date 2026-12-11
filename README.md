@@ -48,7 +48,7 @@ The browser only talks to the Next.js server. A route handler streams `/api/*` t
 
 ### 1. Upload and ingestion
 
-1. **Upload.** The file type is checked by its magic bytes, not its name, and size is capped at 50 MB. The file is stored privately under the user's id (local disk, or S3-compatible storage when hosted) and never served from a public path. A new `document_versions` row with status `queued` _is_ the job; there is no separate queue.
+1. **Upload.** The file type is checked by its magic bytes, not its name, and size is capped at 50 MB. The file is stored privately under the user's id on local disk (S3-compatible storage is planned for the hosted deployment) and never served from a public path. A new `document_versions` row with status `queued` _is_ the job; there is no separate queue.
 2. **Parse** into format-neutral blocks (heading, paragraph, table), keeping page numbers:
    - **PDF:** text runs come with x/y positions. Lines that share column positions are rebuilt into Markdown tables, headings are guessed from font size, and running headers and footers are dropped. A PDF that is mostly pages without a text layer is rejected as scanned ("OCR isn't supported").
    - **DOCX:** headings, paragraphs and real tables via mammoth.
@@ -138,7 +138,7 @@ Several turns failed with Gemini 503/504 errors and recovered on retry. They wer
 - **Sharing documents or team workspaces.** Every document is private to one user, which is the requirement.
 - **A reranker model.** Hybrid retrieval with fusion did well on the evaluation set; a reranker adds another API call and more latency on the free tier.
 - **Images and charts inside documents.** Only the text layer is used.
-- **Hosted deployment.** _Pending; the app is ready for S3-compatible storage (`STORAGE_DRIVER=s3`)._
+- **Hosted deployment.** _Pending. Only local-disk storage is implemented, so a host needs a persistent volume until an S3 driver is added (`STORAGE_DRIVER=s3` is reserved and rejected at startup)._
 
 ## Biggest risks
 

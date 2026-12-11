@@ -16,9 +16,9 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/DATABASE_URL/);
   });
 
-  it('requires S3 settings when the s3 driver is selected', () => {
+  it('rejects the s3 storage driver, which is not implemented yet', () => {
     expect(() => loadEnv({ DATABASE_URL: 'postgres://x', STORAGE_DRIVER: 's3' })).toThrow(
-      /S3_ENDPOINT/,
+      /STORAGE_DRIVER=s3 is not implemented yet/,
     );
   });
 
