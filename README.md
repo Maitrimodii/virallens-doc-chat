@@ -34,13 +34,15 @@ npm run typecheck && npm run lint && npm test   # 164 tests, against a real Post
 npm run eval                                    # 34 questions against real Gemini; uses free-tier quota
 ```
 
-## Deploying (Render + Neon + Cloudflare R2)
+## Deploying (Render + Neon + S3)
 
-The hosted setup runs on free tiers: the API and the web app as two Docker services on **Render** (defined in [`render.yaml`](render.yaml)), Postgres with pgvector on **Neon**, and uploaded files in a private **Cloudflare R2** bucket. Migrations run when the API starts.
+The hosted setup runs on free tiers: the API and the web app as two Docker services on **Render** (defined in [`render.yaml`](render.yaml)), Postgres with pgvector on **Neon**, and uploaded files in a private S3 bucket (**AWS S3**, or **Cloudflare R2**: the driver works with any S3-compatible store). Migrations run when the API starts.
 
 1. **Neon.** Create a project (region near Singapore, to match `render.yaml`) and copy the **direct** connection string, not the `-pooler` one. Keep `?sslmode=require` on it. The first migration enables `vector` and `citext`.
-2. **Cloudflare R2.** Turn on R2 (Cloudflare may ask for a payment method even on the free allowance) and create a bucket. Leave public access off. Under _Manage API tokens_, create a token with **Object Read & Write** for that bucket only, and note the access key id, secret and the S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`).
-3. **Render.** _New → Blueprint_, pick this repo. Fill in the values it asks for: `DATABASE_URL`, `GEMINI_API_KEY`, the four `S3_*` values, and on the web service `API_INTERNAL_URL` = the API service's URL (`https://doc-chat-api.onrender.com`, or what Render shows if the name was taken). Render generates `PROXY_SHARED_SECRET` and gives the web service the same value.
+2. **File storage.** Create a private bucket and a key that can only use it. Either:
+   - **AWS S3.** Create the bucket in your region with _Block all public access_ on, versioning off (so deleted files really go) and default encryption. Create an IAM user with no console access and a policy allowing `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `arn:aws:s3:::<bucket>/*`, plus `s3:ListBucket` on `arn:aws:s3:::<bucket>` (without it S3 reports a missing file as "access denied", not "not found"). Create an access key for that user. In Render: `S3_ENDPOINT` empty, `S3_REGION` the bucket's region (e.g. `ap-south-1`).
+   - **Cloudflare R2.** Turn on R2 (Cloudflare may ask for a payment method even on the free allowance) and create a bucket. Leave public access off. Under _Manage API tokens_, create a token with **Object Read & Write** for that bucket only, and note the access key id, secret and the S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`). In Render: `S3_REGION` = `auto`.
+3. **Render.** _New → Blueprint_, pick this repo. Fill in the values it asks for: `DATABASE_URL`, `GEMINI_API_KEY`, the `S3_*` values, and on the web service `API_INTERNAL_URL` = the API service's URL (`https://doc-chat-api.onrender.com`, or what Render shows if the name was taken). Render generates `PROXY_SHARED_SECRET` and gives the web service the same value.
 4. Open the web service's URL and sign up.
 
 How it fits together, and why:

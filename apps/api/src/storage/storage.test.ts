@@ -9,11 +9,15 @@ import type { Storage } from './storage.js';
 
 /**
  * The contract every storage driver must meet. Local disk always runs; S3 runs when
- * S3_TEST_ENDPOINT points at an S3-compatible server, e.g. MinIO:
- *   docker compose --profile s3 up -d minio
- *   S3_TEST_ENDPOINT=http://localhost:9000 npm test -w @virallens/api -- storage
+ * S3_TEST_ENDPOINT is set:
+ *   - the local S3 server:  docker compose --profile s3 up -d s3
+ *                           S3_TEST_ENDPOINT=http://localhost:9090 npm test -w @virallens/api -- storage
+ *   - a real bucket:        S3_TEST_ENDPOINT=aws (or an R2 URL), plus S3_TEST_REGION,
+ *                           S3_TEST_BUCKET, S3_TEST_ACCESS_KEY_ID and S3_TEST_SECRET_ACCESS_KEY
+ * Every object it writes is deleted again; it only uses keys under users/<random uuid>/.
  */
 const s3Endpoint = process.env.S3_TEST_ENDPOINT;
+const isAws = s3Endpoint === 'aws';
 
 const drivers: [string, () => Storage][] = [
   ['local disk', () => new LocalDiskStorage(mkdtempSync(path.join(os.tmpdir(), 'storage-test-')))],
@@ -23,12 +27,12 @@ if (s3Endpoint) {
     `S3 (${s3Endpoint})`,
     () =>
       new S3Storage({
-        endpoint: s3Endpoint,
+        endpoint: isAws ? undefined : s3Endpoint,
         bucket: process.env.S3_TEST_BUCKET ?? 'doc-chat-test',
-        region: 'auto',
-        accessKeyId: process.env.S3_TEST_ACCESS_KEY_ID ?? 'minioadmin',
-        secretAccessKey: process.env.S3_TEST_SECRET_ACCESS_KEY ?? 'minioadmin',
-        forcePathStyle: true,
+        region: process.env.S3_TEST_REGION ?? 'auto',
+        accessKeyId: process.env.S3_TEST_ACCESS_KEY_ID ?? 'local',
+        secretAccessKey: process.env.S3_TEST_SECRET_ACCESS_KEY ?? 'local',
+        forcePathStyle: !isAws,
       }),
   ]);
 }
