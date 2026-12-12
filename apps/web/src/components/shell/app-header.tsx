@@ -99,8 +99,8 @@ function UserMenu() {
     }
     // A full page load drops every page Cache Components kept mounted, so nothing of this
     // user's documents or chats stays in memory for whoever signs in next.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full load on purpose
-    window.location.assign('/login');
+    // replace(), not assign(), so Back doesn't return to the page that was just signed out of.
+    window.location.replace('/login');
   }
 
   const initial = user.email.trim().charAt(0).toUpperCase() || '?';

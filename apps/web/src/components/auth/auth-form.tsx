@@ -32,8 +32,9 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       await api.post(isSignup ? '/auth/signup' : '/auth/login', { email, password });
       // A full page load, not a client navigation: Cache Components would keep this form
       // mounted (hidden) with the password in it, and show it again, still busy, on sign-out.
+      // replace(), not assign(): Back must not return to the sign-in form.
       setPassword('');
-      window.location.assign(next);
+      window.location.replace(next);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

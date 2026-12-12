@@ -102,3 +102,14 @@
 - **How it was caught:** `npm run eval` against real Gemini. Two answerable questions failed as "temporary". The log showed the primary model's reply rejected as `invalid_citations`, then the fallback returning 504s. Replaying "What are the payment terms for Acme invoices?" with the same retrieved sources showed the cause. In 2 of 8 runs the model wrote the answer without any `[n]` (its quote was fine), an existing rule rejected it, and the old wording did this 0 times in 8. It wasn't one of the new checks.
 - **Fix:** the original citation sentence is back. The new instructions (quotes of a few words, no calculated figures) stayed: with them the same replay passed every completed run. The client now logs which validation rule rejected a reply (ids and counts only), so the next case shows up in one run instead of needing a replay.
 - **Lesson:** a wording change to a prompt is a behaviour change. Measure it on real replies before keeping it: the fake-model tests all passed.
+
+### 12. Back after signing in showed the sign-in form with a spinner that never stopped (found in manual testing)
+
+- **What the AI did:** the sign-in form went to the app with `window.location.assign()`, which adds a history entry, so the sign-in page stayed behind the app. Nothing sent a signed-in user away from `/login` or `/signup`, and nothing reset the form when the page came back.
+- **How it was caught:** the user pressed Back after signing in, while testing for the demo. The browser restored the sign-in page from its back/forward cache exactly as it was frozen, mid-submit, so the button spun forever. Sign-out had the same flaw, with a worse effect: Back could show a cached page of the previous user's documents.
+- **Fix:**
+  - Sign-in and sign-out use `location.replace()`, so the page being left isn't kept in history.
+  - `/login` and `/signup` redirect a signed-in user to the app (`RedirectIfSignedIn`).
+  - A page restored from the back/forward cache reloads itself (`ReloadOnRestore`, in both layouts), so the server decides again what the current session may see.
+  - Checked in a real browser through `docker compose`: Back after sign-up, sign-in and sign-out, and Back to a `/login` entry left by the "Create one" link.
+- **Lesson:** a full page load still leaves history behind. Test Back and Forward, not just the forward path, especially around auth.

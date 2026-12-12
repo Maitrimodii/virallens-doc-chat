@@ -6,7 +6,7 @@ Built from scratch for the ViralLens take-home: Next.js + Tailwind, Express, Pos
 
 - **Demo video:** _link to be added_
 - **How it works:** [diagrams and flow below](#how-it-works)
-- **AI setup:** [`CLAUDE.md`](CLAUDE.md) and [`docs/ai-notes.md`](docs/ai-notes.md) (11 logged cases where the AI was wrong, and how each was caught)
+- **AI setup:** [`CLAUDE.md`](CLAUDE.md) and [`docs/ai-notes.md`](docs/ai-notes.md) (12 logged cases where the AI was wrong, and how each was caught)
 - **Design notes:** [`docs/decisions.md`](docs/decisions.md)
 - **Quality report:** [`apps/api/eval/results/latest.md`](apps/api/eval/results/latest.md)
 

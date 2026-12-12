@@ -1,4 +1,7 @@
 import { Layers, Quote, ShieldCheck } from 'lucide-react';
+import { Suspense } from 'react';
+import { RedirectIfSignedIn } from '@/components/auth/redirect-if-signed-in';
+import { ReloadOnRestore } from '@/components/shell/reload-on-restore';
 import { Logo, LogoMark } from '@/components/shell/logo';
 
 const POINTS = [
@@ -22,6 +25,10 @@ const POINTS = [
 export default function AuthLayout({ children }: LayoutProps<'/'>) {
   return (
     <main className="grid min-h-dvh bg-canvas lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <Suspense>
+        <RedirectIfSignedIn />
+      </Suspense>
+      <ReloadOnRestore />
       <section className="relative hidden overflow-hidden bg-indigo-950 text-white lg:flex lg:flex-col lg:justify-between lg:p-12">
         <div
           aria-hidden="true"
