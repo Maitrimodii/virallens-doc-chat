@@ -62,7 +62,7 @@ We didn't add a fixed requests-per-minute budget for the chat models: their free
 
 ## Retrieval failure versus generation failure
 
-- **No relevant chunks** (no keyword match and no vector similarity ≥ `RETRIEVAL_MIN_SIMILARITY`): abstain **without calling Gemini**.
+- **No relevant chunks** (no vector similarity ≥ `RETRIEVAL_MIN_SIMILARITY`, and no keyword match with similarity ≥ `RETRIEVAL_KEYWORD_MIN_SIMILARITY`): abstain **without calling Gemini**.
 - **The only model "no-answer"** is a reply that finished with `STOP`, passed the schema, and set `coverage: "none"`.
 - **Any embedder or model failure** is returned as `failed`, with a message that explicitly says it isn't a "not found" result.
 
