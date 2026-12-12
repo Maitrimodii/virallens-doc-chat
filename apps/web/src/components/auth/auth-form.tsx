@@ -1,8 +1,9 @@
 'use client';
 
+import { Eye, EyeOff } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { Alert, Button } from '@/components/ui';
 
@@ -14,7 +15,7 @@ function safeNext(next: string | null): string {
 }
 
 const inputClass =
-  'mt-1.5 block h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm shadow-xs outline-none transition-colors placeholder:text-muted/70 focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15';
+  'block h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm shadow-xs outline-none transition-colors placeholder:text-muted/70 focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15';
 
 export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const next = safeNext(useSearchParams().get('next'));
@@ -22,6 +23,9 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordId = useId();
+  const hintId = useId();
   const isSignup = mode === 'signup';
 
   async function onSubmit(e: FormEvent) {
@@ -34,6 +38,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       // mounted (hidden) with the password in it, and show it again, still busy, on sign-out.
       // replace(), not assign(): Back must not return to the sign-in form.
       setPassword('');
+      setShowPassword(false);
       window.location.replace(next);
     } catch (err) {
       setError((err as Error).message);
@@ -63,26 +68,46 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
           placeholder="you@company.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className={inputClass}
+          className={`${inputClass} mt-1.5`}
         />
       </label>
-      <label className="block text-sm font-medium">
-        Password
-        <input
-          type="password"
-          required
-          minLength={isSignup ? 8 : undefined}
-          autoComplete={isSignup ? 'new-password' : 'current-password'}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className={inputClass}
-        />
+      {/* Not wrapped in its label like Email: the show/hide button would end up in the
+          password field's accessible name. */}
+      <div className="text-sm font-medium">
+        <label htmlFor={passwordId}>Password</label>
+        <div className="relative mt-1.5">
+          <input
+            id={passwordId}
+            type={showPassword ? 'text' : 'password'}
+            required
+            minLength={isSignup ? 8 : undefined}
+            autoComplete={isSignup ? 'new-password' : 'current-password'}
+            aria-describedby={isSignup ? hintId : undefined}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className={`${inputClass} pr-10`}
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((v) => !v)}
+            aria-label={showPassword ? 'Hide password' : 'Show password'}
+            aria-pressed={showPassword}
+            title={showPassword ? 'Hide password' : 'Show password'}
+            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500"
+          >
+            {showPassword ? (
+              <EyeOff className="size-4" aria-hidden="true" />
+            ) : (
+              <Eye className="size-4" aria-hidden="true" />
+            )}
+          </button>
+        </div>
         {isSignup && (
-          <span className="mt-1.5 block text-xs font-normal text-muted">
+          <span id={hintId} className="mt-1.5 block text-xs font-normal text-muted">
             At least 8 characters.
           </span>
         )}
-      </label>
+      </div>
       {error && <Alert>{error}</Alert>}
       <Button type="submit" busy={busy} className="h-10 w-full">
         {isSignup ? 'Create account' : 'Sign in'}
