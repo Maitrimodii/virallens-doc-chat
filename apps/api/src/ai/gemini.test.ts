@@ -44,11 +44,46 @@ describe('GeminiEmbedder', () => {
   });
 
   it('gives up on a question quickly instead of waiting out rate limits', async () => {
-    const limited = () => new ApiError({ status: 429, message: 'retryDelay": "40s"' });
+    const limited = () => new ApiError({ status: 429, message: 'HTTP 429' });
     const { embedder, calls, sleeps } = harness([limited(), limited(), limited(), limited()]);
     await expect(embedder.embedQuery('q')).rejects.toBeInstanceOf(TransientAiError);
     expect(calls).toHaveLength(3); // 1 + 2 retries
-    expect(Math.max(...sleeps)).toBeLessThanOrEqual(5_000); // not the 40s Gemini suggested
+    expect(Math.max(...sleeps)).toBeLessThanOrEqual(5_000);
+  });
+
+  it('a long quota cool-down stops the question at once, and later questions skip the call', async () => {
+    const limited = () => new ApiError({ status: 429, message: 'retryDelay": "40s"' });
+    const { embedder, calls, sleeps } = harness([limited(), 'ok']);
+    await expect(embedder.embedQuery('q')).rejects.toBeInstanceOf(TransientAiError);
+    expect(calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+    // Cooling down: no call at all, so the answer falls back to keyword search immediately.
+    await expect(embedder.embedQuery('q2')).rejects.toBeInstanceOf(TransientAiError);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a quota cool-down seen while embedding documents pauses questions until a call succeeds', async () => {
+    const limited = () => new ApiError({ status: 429, message: 'retryDelay": "30s"' });
+    const { embedder, calls } = harness(Array.from({ length: 6 }, limited));
+    await expect(embedder.embedDocuments(['a'])).rejects.toBeInstanceOf(TransientAiError);
+    expect(calls).toHaveLength(6); // documents wait out rate limits: 1 + 5 retries
+    await expect(embedder.embedQuery('q')).rejects.toBeInstanceOf(TransientAiError);
+    expect(calls).toHaveLength(6); // the question didn't call
+
+    await embedder.embedDocuments(['b']); // the quota is back
+    await embedder.embedQuery('q');
+    expect(calls).toHaveLength(8);
+  });
+
+  it('questions that keep failing pause embedding for a while', async () => {
+    const down = () => new ApiError({ status: 503, message: 'overloaded' });
+    const steps = Array.from({ length: 9 }, down);
+    const { embedder, calls } = harness(steps);
+    for (let i = 0; i < 3; i++)
+      await expect(embedder.embedQuery('q')).rejects.toBeInstanceOf(TransientAiError);
+    expect(calls).toHaveLength(9);
+    await expect(embedder.embedQuery('q')).rejects.toBeInstanceOf(TransientAiError);
+    expect(calls).toHaveLength(9); // skipped
   });
 
   it("doesn't make a question wait behind document batches", async () => {

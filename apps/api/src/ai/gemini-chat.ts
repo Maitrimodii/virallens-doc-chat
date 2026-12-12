@@ -7,6 +7,7 @@ import {
 } from '@google/genai';
 import { z } from 'zod';
 import { logger } from '../logger.js';
+import { CircuitBreaker, type BreakerOptions } from './circuit-breaker.js';
 import {
   GenerationError,
   type ChatModel,
@@ -29,6 +30,9 @@ import {
  * - A reply cut off at MAX_TOKENS, empty, malformed, failing the schema, or failing the
  *   caller's validation (e.g. invented citation ids) is never returned: try the next model.
  * - A safety/recitation block is final: another model won't make the content acceptable.
+ * - A model that keeps failing with 429/5xx, or asks for a long cool-down, is skipped for a
+ *   while (circuit breaker, per model), so questions fail fast instead of waiting out the
+ *   deadline when the quota is gone. If every model is cooling down, no call is made at all.
  * The SDK's own retry layer stays disabled so retries are counted in one place only.
  */
 
@@ -52,6 +56,8 @@ export interface GeminiChatOptions {
   finalRetries?: number;
   /** Longest we'll wait before retrying the same model; beyond this we fall back instead. */
   maxRetryDelayMs?: number;
+  /** Per-model circuit breaker settings. */
+  breaker?: BreakerOptions;
   /** Injection points for tests. */
   generate?: GenerateFn;
   sleep?: (ms: number) => Promise<void>;
@@ -117,6 +123,7 @@ export class GeminiChatModel implements ChatModel {
   private readonly generate: GenerateFn;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly random: () => number;
+  private readonly breakers = new Map<string, CircuitBreaker>();
 
   constructor(private readonly opts: GeminiChatOptions) {
     if (opts.models.length === 0) throw new Error('GeminiChatModel needs at least one model');
@@ -130,6 +137,15 @@ export class GeminiChatModel implements ChatModel {
     this.random = opts.random ?? Math.random;
   }
 
+  private breakerFor(model: string): CircuitBreaker {
+    let breaker = this.breakers.get(model);
+    if (!breaker) {
+      breaker = new CircuitBreaker(this.opts.breaker);
+      this.breakers.set(model, breaker);
+    }
+    return breaker;
+  }
+
   async generateJson<T>(req: JsonRequest<T>): Promise<JsonResult<T>> {
     const models = this.opts.models;
     const jsonSchema = toGeminiSchema(req.schema);
@@ -140,8 +156,16 @@ export class GeminiChatModel implements ChatModel {
     for (const [index, model] of models.entries()) {
       const isLast = index === models.length - 1;
       const retries = isLast ? (this.opts.finalRetries ?? 2) : (this.opts.primaryRetries ?? 1);
+      const breaker = this.breakerFor(model.id);
 
       for (let attempt = 0; attempt <= retries; attempt++) {
+        if (breaker.isOpen()) {
+          logger.warn(
+            { purpose: req.purpose, model: model.id, retryInMs: breaker.remainingMs() },
+            'Gemini model skipped: cooling down after repeated failures',
+          );
+          break;
+        }
         const remaining = deadline - Date.now();
         if (remaining < 1000) {
           throw (
@@ -169,6 +193,7 @@ export class GeminiChatModel implements ChatModel {
             },
           });
           const data = this.readReply(res, req, model.id, Date.now() - started);
+          breaker.succeeded();
           return {
             data,
             meta: {
@@ -200,11 +225,14 @@ export class GeminiChatModel implements ChatModel {
             'Gemini generation attempt failed',
           );
           if (STOP_ALL.has(kind)) throw last;
-          if (!RETRY_SAME_MODEL.has(kind) || attempt === retries) break;
+          if (!RETRY_SAME_MODEL.has(kind)) break;
 
           const suggested = suggestedRetryDelayMs(err);
           const maxDelay = this.opts.maxRetryDelayMs ?? 10_000;
-          if (suggested !== null && suggested > maxDelay) break; // long cool-down: fall back instead
+          // A long cool-down (an exhausted quota) opens the breaker at once, for that long.
+          const coolDown = suggested !== null && suggested > maxDelay;
+          breaker.failed(coolDown ? suggested : undefined);
+          if (coolDown || attempt === retries) break; // fall back instead
           const backoff = Math.min(maxDelay, 1000 * 2 ** attempt) * (0.5 + this.random());
           const wait = Math.min(maxDelay, suggested ?? backoff);
           // Only retry the same model if a full attempt still fits; otherwise use the time on the next model.
@@ -212,6 +240,12 @@ export class GeminiChatModel implements ChatModel {
           await this.sleep(wait);
         }
       }
+    }
+    if (calls === 0) {
+      throw new GenerationError(
+        'rate_limited',
+        `Gemini ${req.purpose}: every model is cooling down after repeated failures`,
+      );
     }
     throw last ?? new GenerationError('unavailable', `Gemini ${req.purpose} failed`);
   }

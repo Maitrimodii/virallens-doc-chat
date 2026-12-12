@@ -68,7 +68,7 @@ These come from user requirements. Never break them to make something "work".
 - Chat turns (`chat/service.ts`): a follow-up is first rewritten into a standalone question (`chat/condense.ts`), which is used for both retrieval and the answer; the user's own words are what get stored. If the rewrite fails, the turn fails as temporary. Failed turns are stored, so history shows them, but they're never fed back to the model.
 - Answers are validated before they're shown, so there is no token streaming: `POST /conversations/:id/messages` returns JSON.
 - `appendExchange()` locks the cited documents `FOR SHARE`, so a document deleted mid-answer can't leave its answer behind.
-- Gemini client (`ai/gemini-chat.ts`): retry, fallback and output rules are in `docs/decisions.md`. Model ids and thinking levels must be checked against the live models API before they're changed, and never sent with `temperature`.
+- Gemini client (`ai/gemini-chat.ts`): retry, fallback and output rules are in `docs/decisions.md`. A per-model circuit breaker (`ai/circuit-breaker.ts`) skips a model that is out of quota; the embedder has one for questions, which then search by keyword. Model ids and thinking levels must be checked against the live models API before they're changed, and never sent with `temperature`.
 
 ## Evaluation (apps/api/eval)
 

@@ -1,6 +1,7 @@
 import { ApiError, GenerateContentResponse, type GenerateContentParameters } from '@google/genai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import type { BreakerOptions } from './circuit-breaker.js';
 import { GeminiChatModel, suggestedRetryDelayMs } from './gemini-chat.js';
 import { GenerationError, type JsonRequest } from './types.js';
 
@@ -42,7 +43,7 @@ type Step = GenerateContentResponse | Error;
 /** Scripted transport: steps per model id, consumed in order. Records every call. */
 function harness(
   script: Record<string, Step[]>,
-  opts: { finalRetries?: number; primaryRetries?: number } = {},
+  opts: { finalRetries?: number; primaryRetries?: number; breaker?: BreakerOptions } = {},
 ) {
   const calls: GenerateContentParameters[] = [];
   const sleeps: number[] = [];
@@ -339,5 +340,72 @@ describe('suggestedRetryDelayMs', () => {
     ['quota exceeded', null],
   ])('%s → %s', (message, expected) => {
     expect(suggestedRetryDelayMs(new Error(message))).toBe(expected);
+  });
+});
+
+describe('circuit breaker: an exhausted quota fails fast', () => {
+  const coolDown = (s: number) => apiError(429, `{"retryDelay": "${s}s"}`);
+
+  it('after a long cool-down, later requests skip that model and go straight to the fallback', async () => {
+    const h = harness({ primary: [coolDown(60)], fallback: [ok(good), ok(good)] });
+    await h.model.generateJson(request());
+    expect(h.order()).toEqual(['primary', 'fallback']);
+    const res = await h.model.generateJson(request());
+    expect(h.order()).toEqual(['primary', 'fallback', 'fallback']); // primary not called
+    expect(res.meta).toMatchObject({ calls: 1, fallbackUsed: true });
+  });
+
+  it('with every model cooling down, no call is made and the error is a retryable rate limit', async () => {
+    const h = harness({
+      primary: [coolDown(60)],
+      fallback: [coolDown(60), coolDown(60), coolDown(60)],
+    });
+    await failureOf(h.model.generateJson(request()));
+    const calls = h.calls.length;
+    const err = await failureOf(h.model.generateJson(request()));
+    expect(h.calls).toHaveLength(calls);
+    expect(err.kind).toBe('rate_limited');
+    expect(err.retryable).toBe(true);
+  });
+
+  it('tries the model again once the cool-down is over', async () => {
+    let now = 0;
+    const h = harness(
+      { primary: [coolDown(60), ok(good)], fallback: [ok(good)] },
+      { breaker: { now: () => now } },
+    );
+    await h.model.generateJson(request());
+    now = 61_000;
+    const res = await h.model.generateJson(request());
+    expect(res.meta.model).toBe('primary');
+  });
+
+  it('repeated 503s across requests open the breaker; a success resets the count', async () => {
+    const h = harness(
+      {
+        primary: [apiError(503), ok(good), apiError(503), apiError(503), apiError(503)],
+        fallback: Array.from({ length: 5 }, () => ok(good)),
+      },
+      { primaryRetries: 0, breaker: { threshold: 3 } },
+    );
+    await h.model.generateJson(request()); // 503 → fallback
+    await h.model.generateJson(request()); // primary ok: count reset
+    for (let i = 0; i < 3; i++) await h.model.generateJson(request()); // 3 × 503 → fallback
+    const before = h.order().filter((m) => m === 'primary').length;
+    await h.model.generateJson(request());
+    expect(h.order().filter((m) => m === 'primary')).toHaveLength(before); // skipped now
+  });
+
+  it('content problems (an unverifiable answer) do not count against the model', async () => {
+    const h = harness(
+      { primary: [ok({ answerable: true, answer: 'x' }), ok(good)], fallback: [ok(good)] },
+      { breaker: { threshold: 1 } },
+    );
+    const validate = (d: { answer: string }) => {
+      if (d.answer === 'x') throw new GenerationError('invalid_citations', 'bad');
+    };
+    await h.model.generateJson(request({ validate }));
+    const res = await h.model.generateJson(request({ validate }));
+    expect(res.meta.model).toBe('primary');
   });
 });

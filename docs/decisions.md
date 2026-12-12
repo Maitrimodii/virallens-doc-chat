@@ -49,6 +49,17 @@ Verified on 2026-12-10 against Google's live documentation (now hosted at aistud
 - A same-model retry only happens if a full attempt still fits before the deadline. Otherwise the remaining time goes to the next model.
 - The SDK's built-in retry layer is explicitly disabled (`retryOptions: undefined`), so retries are counted in one place only.
 
+**Circuit breaker (`ai/circuit-breaker.ts`).** Without one, an exhausted free-tier quota made every question spend up to the full 40 s deadline on calls that couldn't succeed, and a follow-up (rewrite + answer) twice that. Now each model has a breaker:
+
+- It opens at once, for as long as Gemini asks (capped at 10 minutes), when a 429 asks for a wait longer than we'd retry (10 s). It also opens for 30 s after 3 transient failures (429/5xx/timeout) in a row, counted across requests.
+- While it's open the model is skipped and the fallback is used. If every model is open, no call is made: the turn fails at once as temporary (`rate_limited`, retryable).
+- After the cool-down, calls go through again. The failure count only resets on a success, so a failed probe re-opens it straight away.
+- Content problems (an unverifiable answer, invalid JSON) don't count: the model is reachable.
+- Query embeddings have their own breaker. While it's open, a question isn't embedded and searches by keyword only. It opens on a long 429 cool-down seen by either questions or document batches (they share a quota), or after 3 failed questions in a row.
+- State is per process. With one API instance (the Render setup) that's the whole picture. With several, each learns about an outage on its own, which only costs a few extra failed calls.
+
+We didn't add a fixed requests-per-minute budget for the chat models: their free-tier limits are per key and change without notice, and the breaker reacts to the limits Gemini actually enforces.
+
 ## Retrieval failure versus generation failure
 
 - **No relevant chunks** (no keyword match and no vector similarity ≥ `RETRIEVAL_MIN_SIMILARITY`): abstain **without calling Gemini**.
