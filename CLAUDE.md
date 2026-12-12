@@ -37,6 +37,7 @@ These come from user requirements. Never break them to make something "work".
 - The proxy forwards the browser's `Host` header as `X-Forwarded-Host` (not `req.url`, which carries the bind address `0.0.0.0:3000`). It also replaces `X-Forwarded-For` with a single client IP chosen by `TRUSTED_PROXY_HOPS`, because Next.js keeps a client-supplied `X-Forwarded-For`.
 - `LayoutProps` / `PageProps` are generated globals, so web typecheck runs `next typegen` first.
 - `cacheComponents` is on.
+- Every server-side call from the web app to the API goes through `lib/upstream.ts` (`apiBase()`, `withProxySecret()`). When deployed on Render the API has a public URL and refuses requests without `PROXY_SHARED_SECRET`.
 
 ## Auth model
 

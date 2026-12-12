@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
@@ -34,6 +35,10 @@ export interface AppDeps {
     minSimilarity: number;
     topK: number;
     maxOutputTokens: number;
+    /** Trusted proxy hops for X-Forwarded-For. Default 1 (the Next.js server). */
+    trustProxyHops?: number;
+    /** If set, every request except /health must carry it in X-Proxy-Secret. */
+    proxySecret?: string;
   };
 }
 
@@ -50,8 +55,8 @@ export function createApp({
 }: AppDeps): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  // One proxy hop: the Next.js server (or the hosting load balancer).
-  app.set('trust proxy', 1);
+  // The Next.js server, plus any load balancer in front of the API (API_TRUST_PROXY_HOPS).
+  app.set('trust proxy', config.trustProxyHops ?? 1);
   app.use(helmet());
   app.use(
     pinoHttp({
@@ -60,6 +65,7 @@ export function createApp({
       autoLogging: { ignore: (req) => req.url === '/health' },
     }),
   );
+  if (config.proxySecret) app.use(requireProxySecret(config.proxySecret));
   app.use(cookieParser());
   app.use(express.json({ limit: '100kb' }));
   app.use(sameOriginWrites);
@@ -75,4 +81,24 @@ export function createApp({
   app.use(errorHandler);
 
   return app;
+}
+
+/**
+ * Only the web server knows the secret, so a request without it didn't come through the
+ * web app's proxy: refuse it before it reaches any route. /health stays open for the
+ * host's health checks. Digests are compared so the check takes the same time either way.
+ */
+function requireProxySecret(secret: string): express.RequestHandler {
+  const expected = createHash('sha256').update(secret).digest();
+  return (req, res, next) => {
+    if (req.path === '/health') return next();
+    const given = createHash('sha256')
+      .update(String(req.headers['x-proxy-secret'] ?? ''))
+      .digest();
+    if (!timingSafeEqual(given, expected)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    next();
+  };
 }

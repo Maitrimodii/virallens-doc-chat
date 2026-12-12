@@ -82,6 +82,15 @@ describe('logs', () => {
     }
   });
 
+  it('never contain the web-to-API proxy secret', async () => {
+    capturedLogs!.length = 0;
+    const secret = 'proxy-secret-marker-6f1a-0000000000000000';
+    const { default: request } = await import('supertest');
+    await request(ctx.app).get('/auth/me').set('x-proxy-secret', secret);
+    expect(capturedLogs!.length).toBeGreaterThan(0);
+    expect(capturedLogs!.join('\n')).not.toContain(secret);
+  });
+
   it('drop query values from database errors', async () => {
     // Drizzle puts every bound value in the error message, and pg quotes the bad value too.
     const secret = 'chunk-text-marker-3b8e';

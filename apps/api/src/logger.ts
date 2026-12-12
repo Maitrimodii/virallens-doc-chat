@@ -63,6 +63,7 @@ export const logger = pino(
       paths: [
         'req.headers.cookie',
         'req.headers.authorization',
+        'req.headers["x-proxy-secret"]',
         'res.headers["set-cookie"]',
         '*.password',
         '*.content',

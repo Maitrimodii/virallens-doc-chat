@@ -8,6 +8,7 @@
  * Request and response bodies are streamed, so large uploads and SSE chat
  * streams pass through without buffering.
  */
+import { apiBase, withProxySecret } from '@/lib/upstream';
 
 /**
  * Headers that apply to a single connection and must not be forwarded.
@@ -45,10 +46,6 @@ function clientIp(req: Request): string | undefined {
   return list[Math.max(0, list.length - 1 - hops)];
 }
 
-function apiBase(): string {
-  return process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
-}
-
 async function forward(req: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const incoming = new URL(req.url);
@@ -72,6 +69,7 @@ async function forward(req: Request, { params }: { params: Promise<{ path: strin
   headers.delete('x-forwarded-for');
   const ip = clientIp(req);
   if (ip) headers.set('x-forwarded-for', ip);
+  withProxySecret(headers);
 
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   let upstream: Response;

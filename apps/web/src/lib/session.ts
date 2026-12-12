@@ -1,12 +1,11 @@
 import 'server-only';
 import { cookies } from 'next/headers';
+import { apiBase, withProxySecret } from './upstream';
 
 export interface SessionUser {
   id: string;
   email: string;
 }
-
-const apiBase = () => process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
 
 /**
  * The signed-in user, checked against the API (sessions live in Postgres, so a logout
@@ -17,7 +16,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const sid = (await cookies()).get('sid')?.value;
   if (!sid) return null;
   const res = await fetch(`${apiBase()}/auth/me`, {
-    headers: { cookie: `sid=${encodeURIComponent(sid)}` },
+    headers: withProxySecret(new Headers({ cookie: `sid=${encodeURIComponent(sid)}` })),
     cache: 'no-store',
     // A hung API must not hang every page load: fail, and let app/error.tsx offer a retry.
     signal: AbortSignal.timeout(10_000),

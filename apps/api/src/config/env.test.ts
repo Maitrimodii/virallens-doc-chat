@@ -27,10 +27,21 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...base, REDIS_URL: 'http://redis:6379' })).toThrow(/REDIS_URL/);
   });
 
-  it('rejects the s3 storage driver, which is not implemented yet', () => {
-    expect(() => loadEnv({ DATABASE_URL: 'postgres://x', STORAGE_DRIVER: 's3' })).toThrow(
-      /STORAGE_DRIVER=s3 is not implemented yet/,
+  it('the s3 driver needs a bucket and credentials, and a valid endpoint', () => {
+    const base = { DATABASE_URL: 'postgres://x', STORAGE_DRIVER: 's3' };
+    expect(() => loadEnv(base)).toThrow(
+      /s3 needs S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY/,
     );
+    const full = {
+      ...base,
+      S3_BUCKET: 'docs',
+      S3_ACCESS_KEY_ID: 'id',
+      S3_SECRET_ACCESS_KEY: 'secret',
+      S3_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+    };
+    expect(loadEnv(full)).toMatchObject({ STORAGE_DRIVER: 's3', S3_REGION: 'auto' });
+    expect(loadEnv({ ...full, S3_ENDPOINT: '' }).S3_ENDPOINT).toBeUndefined(); // AWS default
+    expect(() => loadEnv({ ...full, S3_ENDPOINT: 'r2.example' })).toThrow(/S3_ENDPOINT/);
   });
 
   it('secure cookies default on in production and can be turned off', () => {

@@ -54,6 +54,8 @@ const app = createApp({
     minSimilarity: env.RETRIEVAL_MIN_SIMILARITY,
     topK: env.RETRIEVAL_TOP_K,
     maxOutputTokens: env.ANSWER_MAX_OUTPUT_TOKENS,
+    trustProxyHops: env.API_TRUST_PROXY_HOPS,
+    proxySecret: env.PROXY_SHARED_SECRET,
   },
 });
 

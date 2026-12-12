@@ -11,6 +11,21 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().min(1),
+  /**
+   * Proxies in front of the API whose X-Forwarded-For entries are trusted. 1 = the Next.js
+   * server (docker compose). 2 on Render: the web service, then Render's load balancer.
+   */
+  API_TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+  /**
+   * When set, the API only answers requests that carry it in X-Proxy-Secret, which only the
+   * web server adds. Needed where the API has a public URL (Render's free tier), so nobody
+   * can skip the web app's proxy or forge X-Forwarded-For. The web app must have the same value.
+   */
+  PROXY_SHARED_SECRET: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined)
+    .pipe(z.string().min(32, 'must be at least 32 characters').optional()),
   /** Secure cookies need HTTPS. Defaults to true in production; local Docker over http sets false. */
   COOKIE_SECURE: z.stringbool().optional(),
   AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(20),
@@ -51,11 +66,17 @@ const envSchema = z.object({
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   LOCAL_STORAGE_DIR: z.string().default('./data/uploads'),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(50),
-  S3_ENDPOINT: z.string().optional(),
+  /** STORAGE_DRIVER=s3: any S3-compatible store. Empty values count as unset. */
+  S3_ENDPOINT: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined)
+    .pipe(z.url({ protocol: /^https?$/ }).optional()),
   S3_REGION: z.string().default('auto'),
   S3_BUCKET: z.string().optional(),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z.stringbool().default(false),
 });
 
 export type Env = z.infer<typeof envSchema> & { COOKIE_SECURE: boolean };
@@ -78,11 +99,14 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     COOKIE_SECURE: parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production',
   };
   if (env.STORAGE_DRIVER === 's3') {
-    // Reserved for the hosted deployment (S3_* settings are kept for it); fail at config time
-    // with a clear reason instead of when storage is first created.
-    throw new Error(
-      'STORAGE_DRIVER=s3 is not implemented yet. Use STORAGE_DRIVER=local with a persistent volume.',
+    // Fail at boot, not on the first upload.
+    const missing = (['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const).filter(
+      (k) => !env[k],
     );
+    if (missing.length)
+      throw new Error(
+        `Invalid environment configuration:\n  - STORAGE_DRIVER=s3 needs ${missing.join(', ')}`,
+      );
   }
   return env;
 }

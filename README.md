@@ -34,6 +34,22 @@ npm run typecheck && npm run lint && npm test   # 164 tests, against a real Post
 npm run eval                                    # 34 questions against real Gemini; uses free-tier quota
 ```
 
+## Deploying (Render + Neon + Cloudflare R2)
+
+The hosted setup runs on free tiers: the API and the web app as two Docker services on **Render** (defined in [`render.yaml`](render.yaml)), Postgres with pgvector on **Neon**, and uploaded files in a private **Cloudflare R2** bucket. Migrations run when the API starts.
+
+1. **Neon.** Create a project (region near Singapore, to match `render.yaml`) and copy the **direct** connection string, not the `-pooler` one. Keep `?sslmode=require` on it. The first migration enables `vector` and `citext`.
+2. **Cloudflare R2.** Turn on R2 (Cloudflare may ask for a payment method even on the free allowance) and create a bucket. Leave public access off. Under _Manage API tokens_, create a token with **Object Read & Write** for that bucket only, and note the access key id, secret and the S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`).
+3. **Render.** _New → Blueprint_, pick this repo. Fill in the values it asks for: `DATABASE_URL`, `GEMINI_API_KEY`, the four `S3_*` values, and on the web service `API_INTERNAL_URL` = the API service's URL (`https://doc-chat-api.onrender.com`, or what Render shows if the name was taken). Render generates `PROXY_SHARED_SECRET` and gives the web service the same value.
+4. Open the web service's URL and sign up.
+
+How it fits together, and why:
+
+- **The API has a public URL but only answers the web app.** Free Render services can't receive private-network traffic, so the API must be public. With `PROXY_SHARED_SECRET` set, it refuses every request (except `/health`) that lacks the secret, which only the web server adds. So nobody can bypass the same-origin proxy or forge `X-Forwarded-For` to dodge per-IP rate limits.
+- **Proxy hops:** `TRUSTED_PROXY_HOPS=1` on the web (Render's load balancer) and `API_TRUST_PROXY_HOPS=2` on the API (the web server, then the load balancer). Check these if per-IP limits seem shared between users.
+- **Free-tier limits:** Render's free services sleep after about 15 minutes idle, so the first request after a pause takes up to a minute. They have 512 MB of memory, so `MAX_UPLOAD_MB` is 20 there. Neon suspends its compute when idle and wakes on the first query.
+- **Try S3 locally:** `STORAGE_DRIVER=s3 docker compose --profile s3 up --build` uses a local S3-compatible server instead of disk. The same storage tests run against it with `S3_TEST_ENDPOINT=http://localhost:9090 npm test -w @virallens/api -- storage`.
+
 ## How it works
 
 ```
@@ -48,7 +64,7 @@ The browser only talks to the Next.js server. A route handler streams `/api/*` t
 
 ### 1. Upload and ingestion
 
-1. **Upload.** The file type is checked by its magic bytes, not its name, and size is capped at 50 MB. The file is stored privately under the user's id on local disk (S3-compatible storage is planned for the hosted deployment) and never served from a public path. A new `document_versions` row with status `queued` _is_ the job; there is no separate queue.
+1. **Upload.** The file type is checked by its magic bytes, not its name, and size is capped at 50 MB. The file is stored privately under the user's id, on local disk or in a private S3-compatible bucket (Cloudflare R2 when hosted), and never served from a public path. A new `document_versions` row with status `queued` _is_ the job; there is no separate queue.
 2. **Parse** into format-neutral blocks (heading, paragraph, table), keeping page numbers:
    - **PDF:** text runs come with x/y positions. Lines that share column positions are rebuilt into Markdown tables, headings are guessed from font size, and running headers and footers are dropped. A PDF that is mostly pages without a text layer is rejected as scanned ("OCR isn't supported").
    - **DOCX:** headings, paragraphs and real tables via mammoth.
@@ -138,7 +154,6 @@ Several turns failed with Gemini 503/504 errors and recovered on retry. They wer
 - **Sharing documents or team workspaces.** Every document is private to one user, which is the requirement.
 - **A reranker model.** Hybrid retrieval with fusion did well on the evaluation set; a reranker adds another API call and more latency on the free tier.
 - **Images and charts inside documents.** Only the text layer is used.
-- **Hosted deployment.** _Pending. Only local-disk storage is implemented, so a host needs a persistent volume until an S3 driver is added (`STORAGE_DRIVER=s3` is reserved and rejected at startup)._
 
 ## Biggest risks
 
@@ -151,7 +166,7 @@ Several turns failed with Gemini 503/504 errors and recovered on retry. They wer
 7. **Smaller gaps:**
    - Plain-text citations have no page and often no section (RFC-style numbered headings aren't detected).
    - Sign-up reveals whether an email is already registered.
-   - `TRUSTED_PROXY_HOPS` must match the number of proxies in front of the web server, or IP rate limits can be bypassed with a forged `X-Forwarded-For`. Only the Docker image records the real peer address (`apps/web/client-ip-hop.mjs`); under `npm run dev` the header is trusted.
+   - `TRUSTED_PROXY_HOPS` (web) and `API_TRUST_PROXY_HOPS` (API) must match the number of proxies in front of each, or IP rate limits can be bypassed with a forged `X-Forwarded-For` (too high) or shared between users (too low). The Render values assume Render's load balancer appends one entry; this hasn't been checked on a live deploy yet. Only the Docker image records the real peer address (`apps/web/client-ip-hop.mjs`); under `npm run dev` the header is trusted.
    - The model sometimes writes LaTeX (`$O(n)$`), which is shown raw.
    - "Open the file at page N" relies on the browser's built-in PDF viewer, which I couldn't verify under the CSP sandbox in automated tests.
 
