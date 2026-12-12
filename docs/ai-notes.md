@@ -88,3 +88,17 @@
 - **How it was caught:** the user saw the spinner still running next to the question after being taken to the chat. With `cacheComponents` on, Next.js 16 keeps the previous page mounted but hidden, so its state, spinner included, survives navigation and is still there when the user goes back.
 - **Fix:** `router.push` and `setAsking(null)` run in one `startTransition`, so the spinner stays until the chat page commits and then clears. Checked in Docker: after asking and going back, the button is enabled again with no spinner.
 - **Lesson:** under Cache Components, navigating away doesn't reset component state. Clear "in progress" UI explicitly.
+
+### 10. A citation check that a one-word quote could pass (production-readiness review)
+
+- **What the AI did:** the answer validator checked that every `[n]` was a real source and that each cited source had a quote found in it. It didn't check how long the quote was, whether the answer's figures were in the sources, or whether sentences after the citation were supported at all.
+- **How it was caught:** a deep review of the RAG path, run with a probe script against the real `validateCitations`. It accepted "You get 40 leave days [1]" with the quote "days" (the source said 25), and "You get 25 days [1]. Unused days are paid out at 150% each December." with only the first sentence supported.
+- **Fix:** quotes must be at least two words per part. Every figure must appear in a source it's attributed to (or in the question). A `full` answer may not state anything after its last citation on a line. Tests cover both probe replies (`answer.test.ts`, "grounding checks beyond the quote"). See `docs/decisions.md` → Validation.
+- **Lesson:** "the quote exists in the source" isn't the same as "the source supports the answer". Probe a validator with adversarial replies, not just the model's usual ones.
+
+### 11. A prompt tweak that made the model drop its citations (same review)
+
+- **What the AI did:** alongside the stricter validator, it reworded the citation rule ("…placed at the end of the sentence it supports. Every sentence that states a fact needs a citation.").
+- **How it was caught:** `npm run eval` against real Gemini. Two answerable questions failed as "temporary". The log showed the primary model's reply rejected as `invalid_citations`, then the fallback returning 504s. Replaying "What are the payment terms for Acme invoices?" with the same retrieved sources showed the cause. In 2 of 8 runs the model wrote the answer without any `[n]` (its quote was fine), an existing rule rejected it, and the old wording did this 0 times in 8. It wasn't one of the new checks.
+- **Fix:** the original citation sentence is back. The new instructions (quotes of a few words, no calculated figures) stayed: with them the same replay passed every completed run. The client now logs which validation rule rejected a reply (ids and counts only), so the next case shows up in one run instead of needing a replay.
+- **Lesson:** a wording change to a prompt is a behaviour change. Measure it on real replies before keeping it: the fake-model tests all passed.

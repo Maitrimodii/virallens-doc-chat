@@ -98,9 +98,9 @@ Rules:
   - "partial" when they answer it only in part, or only in general terms (e.g. a general rule where the question names a specific case). Answer with what they say, cite it, and state plainly what they don't cover. Never fill the gap yourself.
   - "none" only when the sources contain nothing that helps answer the question. Then "answer" is a one-sentence note of what is missing, with no citations.
 - Cite every factual claim with the id of the source it came from, in square brackets, e.g. [2] or [1][3]. Only cite ids that appear in the sources.
-- For every source you cite, add at least one entry to "quotes": its id and a short excerpt copied word for word from that source that supports what you cite it for, including the key numbers, dates or names. Copy one continuous passage; don't paraphrase, shorten words or join text from different places. Quotes are checked against the sources, and an answer whose quotes don't match is discarded. For a table row, copy the cells in order.
+- For every source you cite, add at least one entry to "quotes": its id and an excerpt of at least a few words copied word for word from that source that supports what you cite it for, including the key numbers, dates or names. Copy one continuous passage; don't paraphrase, shorten words or join text from different places. Quotes are checked against the sources, and an answer whose quotes don't match is discarded. For a table row, copy the cells in order.
 - When coverage is "none", "quotes" is empty.
-- Copy numbers, dates, amounts and names exactly as written in the sources.
+- Copy numbers, dates, amounts and names exactly as written in the sources. Every number you write must appear in a source you cite for it (or in the question): don't calculate new figures.
 - If sources disagree, say so and cite each of them. Prefer neither silently.
 - Be concise and direct. Answer in the language of the question.`;
 
@@ -201,20 +201,114 @@ export function quoteFound(quote: string, source: string): boolean {
   return true;
 }
 
+/** Each part of a quote must be at least this many words: a quote like "days" proves nothing. */
+const MIN_QUOTE_WORDS = 2;
+/** Text shorter than this isn't a claim ("Yes.", "In short") and needs no citation of its own. */
+const MIN_CLAIM_WORDS = 4;
+
+const WIDE_CHAR =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/gu;
+
+/** Words, counting two characters of a script written without spaces (CJK, Thai) as one. */
+export function wordCount(text: string): number {
+  const wide = text.match(WIDE_CHAR)?.length ?? 0;
+  const words = text
+    .replace(WIDE_CHAR, ' ')
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return words + Math.floor(wide / 2);
+}
+
+const NUMBER = /\d+(?:[.,]\d+)*/g;
+const LIST_MARKER = /^\s*(?:[-*+•]|\d+[.)])\s+/;
+
+/** "2,000" and "2000" are the same figure, as are "05" and "5". */
+const canonicalNumber = (n: string) => n.replace(/,/g, '').replace(/^0+(?=\d)/, '');
+
+/** The figures in a text, canonicalised; "10 000" (space-grouped thousands) also counts as 10000. */
+export function numbersIn(text: string): Set<string> {
+  const t = normaliseForMatch(text);
+  const grouped = t.replace(/(\d) (?=\d{3}(?!\d))/g, '$1');
+  return new Set(
+    [...t.matchAll(NUMBER), ...grouped.matchAll(NUMBER)].map((m) => canonicalNumber(m[0])),
+  );
+}
+
+/** An answer line without its citations and list marker: the words the line itself claims. */
+const withoutCitations = (text: string) => text.replace(LIST_MARKER, '').replace(CITATION, ' ');
+
+/**
+ * Figures in the answer that none of the sources they're attributed to contain. A sentence's
+ * figures are checked against the sources it cites; a sentence (or table row) without
+ * citations is checked against every source the answer cites. Figures from the question
+ * itself ("someone with 4 years of service") are allowed.
+ */
+function unsupportedNumbers(
+  answer: string,
+  pools: readonly Set<string>[],
+  fromQuestion: Set<string>,
+): number {
+  const allCited = citedIds(answer);
+  let missing = 0;
+  for (const line of answer.split('\n')) {
+    for (const unit of line.split(/(?<=[.!?。！？])\s+/)) {
+      const ids = citedIds(unit);
+      const allowed = (ids.length ? ids : allCited).map((n) => pools[n - 1] ?? new Set<string>());
+      for (const n of numbersIn(withoutCitations(unit)))
+        if (!fromQuestion.has(n) && !allowed.some((pool) => pool.has(n))) missing++;
+    }
+  }
+  return missing;
+}
+
+/**
+ * Lines of a "full" answer that state something after their last citation, or have none:
+ * a claim nothing supports. Table rows, headings and lead-ins ("The allowances are:") are
+ * exempt; a paragraph may end with one citation covering all of it.
+ */
+function uncitedClaims(answer: string): number {
+  let count = 0;
+  for (const raw of answer.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('|') || line.startsWith('#')) continue;
+    if (line.replace(/[*_\s]+$/, '').endsWith(':')) continue;
+    const body = line.replace(LIST_MARKER, '');
+    const ends = [...body.matchAll(CITATION)].map((m) => m.index + m[0].length);
+    const tail = body.slice(ends.length ? ends[ends.length - 1] : 0);
+    if (wordCount(tail) >= MIN_CLAIM_WORDS) count++;
+  }
+  return count;
+}
+
+export interface ValidationContext {
+  /** The question answered: figures it contains may be repeated in the answer. */
+  question?: string;
+  /** Per source, in id order: its title, section and page as the model saw them. */
+  labels?: readonly string[];
+}
+
 /**
  * Rejects replies we can't stand behind: an answer must cite at least one source, every id
- * it cites must be one of the sources we actually sent, and every cited source must be
- * backed by a quote that really appears in it. `sources` is the text of each source as the
- * model saw it, in id order.
+ * it cites must be one of the sources we actually sent, every cited source must be backed by
+ * a quote of a few words that really appears in it, every figure in the answer must appear in
+ * a source it's attributed to, and a "full" answer may not state anything uncited. `sources`
+ * is the text of each source as the model saw it, in id order.
+ *
+ * Error messages give ids and counts only: quotes and answers are document content and must
+ * not be logged.
  */
-export function validateCitations(reply: Reply, sources: readonly string[]): void {
+export function validateCitations(
+  reply: Reply,
+  sources: readonly string[],
+  context: ValidationContext = {},
+): void {
   if (reply.coverage === 'none') return;
   const sourceCount = sources.length;
   if (!reply.answer.trim())
     throw new GenerationError('invalid_schema', 'answer is empty but coverage is not none');
   const malformed = malformedCitations(reply.answer);
   if (malformed.length)
-    throw new GenerationError('invalid_citations', `malformed citations: ${malformed.join(' ')}`);
+    throw new GenerationError('invalid_citations', `${malformed.length} malformed citation(s)`);
   const ids = citedIds(reply.answer);
   const invalid = ids.filter((n) => !Number.isInteger(n) || n < 1 || n > sourceCount);
   if (invalid.length)
@@ -225,7 +319,6 @@ export function validateCitations(reply: Reply, sources: readonly string[]): voi
   if (ids.length === 0) throw new GenerationError('invalid_citations', 'answer has no citations');
 
   // A quote that isn't in its source is an invented one, even if other quotes are fine.
-  // Errors give ids and counts only: quotes are document content and must not be logged.
   const unmatched = reply.quotes.filter(
     (q) =>
       !Number.isInteger(q.source) ||
@@ -237,12 +330,33 @@ export function validateCitations(reply: Reply, sources: readonly string[]): voi
       'invalid_citations',
       `quotes not found in their source: ${unmatched.map((q) => q.source).join(', ')}`,
     );
+  const tooShort = reply.quotes.filter((q) =>
+    quoteParts(q.quote).some((part) => wordCount(part) < MIN_QUOTE_WORDS),
+  );
+  if (tooShort.length)
+    throw new GenerationError(
+      'invalid_citations',
+      `quotes too short to support anything: ${tooShort.map((q) => q.source).join(', ')}`,
+    );
   const unquoted = ids.filter((n) => !reply.quotes.some((q) => q.source === n));
   if (unquoted.length)
     throw new GenerationError(
       'invalid_citations',
       `cited sources without a supporting quote: ${unquoted.join(', ')}`,
     );
+
+  const pools = sources.map((body, i) => numbersIn(`${body}\n${context.labels?.[i] ?? ''}`));
+  const missing = unsupportedNumbers(reply.answer, pools, numbersIn(context.question ?? ''));
+  if (missing)
+    throw new GenerationError(
+      'invalid_citations',
+      `${missing} figure(s) in the answer not found in the sources cited for them`,
+    );
+  if (reply.coverage === 'full') {
+    const uncited = uncitedClaims(reply.answer);
+    if (uncited)
+      throw new GenerationError('invalid_citations', `${uncited} line(s) with uncited claims`);
+  }
 }
 
 const escapeAttr = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -256,22 +370,23 @@ export function sourceBody(c: RetrievedChunk): string {
   return neutraliseTags(c.content, ['source']).replace(/\[(\d+)\]/g, '($1)');
 }
 
+/** A source's attributes as the model sees them, besides its id: document, version, page, section. */
+export function sourceLabel(c: RetrievedChunk): string {
+  return [
+    `document="${escapeAttr(c.title)}"`,
+    `version="${c.versionNo}"`,
+    c.pageStart != null
+      ? `page="${c.pageStart}${c.pageEnd && c.pageEnd !== c.pageStart ? `-${c.pageEnd}` : ''}"`
+      : '',
+    c.sectionPath ? `section="${escapeAttr(c.sectionPath)}"` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function buildPrompt(question: string, chunks: RetrievedChunk[]): string {
   const sources = chunks
-    .map((c, i) => {
-      const attrs = [
-        `id="${i + 1}"`,
-        `document="${escapeAttr(c.title)}"`,
-        `version="${c.versionNo}"`,
-        c.pageStart != null
-          ? `page="${c.pageStart}${c.pageEnd && c.pageEnd !== c.pageStart ? `-${c.pageEnd}` : ''}"`
-          : '',
-        c.sectionPath ? `section="${escapeAttr(c.sectionPath)}"` : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      return `<source ${attrs}>\n${sourceBody(c)}\n</source>`;
-    })
+    .map((c, i) => `<source id="${i + 1}" ${sourceLabel(c)}>\n${sourceBody(c)}\n</source>`)
     .join('\n');
   return `<sources>\n${sources}\n</sources>\n\nQuestion: ${question}`;
 }
@@ -407,6 +522,7 @@ export async function generateAnswer(
   maxOutputTokens: number,
 ): Promise<AnswerResult> {
   const bodies = chunks.map(sourceBody);
+  const context: ValidationContext = { question, labels: chunks.map(sourceLabel) };
   try {
     const { data, meta } = await llm.generateJson({
       purpose: 'answer',
@@ -415,7 +531,7 @@ export async function generateAnswer(
       schema: replySchema,
       maxOutputTokens,
       validate: (reply) =>
-        validateCitations({ ...reply, answer: normaliseCitations(reply.answer) }, bodies),
+        validateCitations({ ...reply, answer: normaliseCitations(reply.answer) }, bodies, context),
     });
     const answer = normaliseCitations(data.answer);
     if (data.coverage === 'none') {

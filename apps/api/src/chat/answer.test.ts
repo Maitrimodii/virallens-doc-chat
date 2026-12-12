@@ -311,7 +311,7 @@ describe('citation validation', () => {
       /unknown source ids: 4, 5, 6, 7, 8, 9/,
     );
     expect(() => validateCitations(quoting('Rent [1]. Fees [p. 4].', 1), SOURCES)).toThrow(
-      /malformed citations: \[p. 4\]/,
+      /1 malformed citation\(s\)/,
     );
   });
 });
@@ -395,6 +395,90 @@ describe('quote checking', () => {
     });
     const res = expectKind(await ask(user.id, 'What is the monthly rent?', llm), 'failed');
     expect(res.reason).toBe('unverifiable');
+  });
+});
+
+describe('grounding checks beyond the quote', () => {
+  const LEAVE =
+    'Employees with 4 years of service get 25 annual leave days. Carry-over is capped at 5 days.';
+  const LAPTOP = '| Item | Allowance |\n| --- | --- |\n| Laptop | $2,000 |';
+  const reply = (
+    answer: string,
+    quotes: [number, string][],
+    coverage: 'full' | 'partial' = 'full',
+  ) => ({ coverage, answer, quotes: quotes.map(([source, quote]) => ({ source, quote })) });
+  const check =
+    (r: ReturnType<typeof reply>, question = 'How much leave do I get?') =>
+    () =>
+      validateCitations(r, [LEAVE, LAPTOP], {
+        question,
+        labels: ['document="Leave policy 2025"', 'document="Equipment"'],
+      });
+
+  it('rejects a one-word quote: it backs nothing (seen in review)', () => {
+    const r = reply('You get 25 leave days [1].', [[1, 'days']]);
+    expect(check(r)).toThrow(/quotes too short to support anything: 1/);
+  });
+
+  it('rejects a figure the cited source does not contain, even with a real quote', () => {
+    const r = reply('You get 40 leave days [1].', [[1, 'get 25 annual leave days']]);
+    expect(check(r)).toThrow(/1 figure\(s\) in the answer not found/);
+  });
+
+  it('rejects a figure attributed to the wrong source', () => {
+    const r = reply('You get 25 days [1] and a $2,000 laptop [1].', [
+      [1, 'get 25 annual leave days'],
+    ]);
+    expect(check(r, 'What do I get?')).toThrow(/figure/);
+  });
+
+  it('accepts figures written differently, from the question, or from the source title', () => {
+    const ok = reply(
+      'With 4 years you get 25 days in the 2025 policy [1]; the laptop is $2000 [2].',
+      [
+        [1, 'get 25 annual leave days'],
+        [2, 'Laptop | $2,000'],
+      ],
+    );
+    expect(check(ok, 'What do I get after 4 years?')).not.toThrow();
+  });
+
+  it('checks uncited table rows against the sources the answer cites', () => {
+    const table =
+      '| Item | Allowance |\n| --- | --- |\n| Laptop | $2,000 |\n\nFrom the equipment policy [2].';
+    expect(check(reply(table, [[2, 'Laptop | $2,000']]))).not.toThrow();
+    const invented = table.replace('$2,000', '$3,500');
+    expect(check(reply(invented, [[2, 'Laptop | $2,000']]))).toThrow(/figure/);
+  });
+
+  it('rejects a full answer with an uncited claim after its citation (seen in review)', () => {
+    const r = reply('You get 25 days [1]. Unused days are paid out every December.', [
+      [1, 'get 25 annual leave days'],
+    ]);
+    expect(check(r)).toThrow(/1 line\(s\) with uncited claims/);
+  });
+
+  it('one citation may cover a paragraph; lead-ins and short remarks need none', () => {
+    const r = reply(
+      'Here is what applies:\n- Leave: you get 25 annual leave days. Carry-over is capped [1].\n- That is all.',
+      [[1, 'get 25 annual leave days']],
+    );
+    expect(check(r)).not.toThrow();
+  });
+
+  it('a partial answer may say what the sources leave out, uncited', () => {
+    const r = reply(
+      'You get 25 days [1]. The sources do not say whether unused days are paid out.',
+      [[1, 'get 25 annual leave days']],
+      'partial',
+    );
+    expect(check(r)).not.toThrow();
+  });
+
+  it('rejection messages carry counts, never the answer text', () => {
+    const r = reply('Secret-marker 9911 applies [1].', [[1, 'get 25 annual leave days']]);
+    expect(check(r)).toThrow(GenerationError);
+    expect(check(r)).not.toThrow(/9911|Secret-marker/);
   });
 });
 

@@ -219,6 +219,8 @@ export class GeminiChatModel implements ChatModel {
               model: model.id,
               kind,
               status: last.details.status,
+              // Which check rejected the reply. These messages carry ids and counts, never content.
+              reason: kind === 'invalid_citations' ? last.message : undefined,
               attempt,
               ms: Date.now() - started,
             },
