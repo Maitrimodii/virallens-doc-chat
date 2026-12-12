@@ -24,3 +24,15 @@ export function dummyPasswordHash(): Promise<string> {
   dummyHash ??= hashPassword(crypto.randomUUID());
   return dummyHash;
 }
+
+let common: Set<string> | undefined;
+/**
+ * True for a password on the list of the most used ones (NIST SP 800-63B: check new
+ * passwords against known-compromised values, rather than demand symbols or digits).
+ * Case-insensitive, so "Password123" is caught as well as "password123".
+ */
+export async function isCommonPassword(password: string): Promise<boolean> {
+  // Loaded on first use, so the 80 KB list isn't parsed at startup or in unrelated tests.
+  common ??= new Set((await import('./common-passwords.js')).COMMON_PASSWORDS.split('\n'));
+  return common.has(password.toLowerCase());
+}

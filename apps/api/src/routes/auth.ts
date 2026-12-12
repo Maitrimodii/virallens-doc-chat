@@ -1,9 +1,14 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { credentialsSchema } from '@virallens/shared';
 import type { Database } from '../db/client.js';
 import { HttpError, parseOrThrow } from '../http/errors.js';
-import { dummyPasswordHash, hashPassword, verifyPassword } from '../auth/password.js';
+import {
+  dummyPasswordHash,
+  hashPassword,
+  isCommonPassword,
+  verifyPassword,
+} from '../auth/password.js';
 import { createSession, deleteSession } from '../auth/sessions.js';
 import {
   clearSessionCookie,
@@ -62,10 +67,26 @@ export function authRouter(db: Database, opts: AuthRouterOptions): Router {
   const accountFromIpLimiter = failedSignIns('login-ip', opts.accountRateLimit);
   const accountLimiter = failedSignIns('login', opts.accountRateLimit * ACCOUNT_WIDE_FACTOR);
 
+  /**
+   * Signing in (or up) while a session cookie is present ends that session: the new cookie
+   * replaces it in the browser, so the old one would otherwise stay valid, unused, for days.
+   */
+  const endPreviousSession = async (req: Request) => {
+    const previous = sessionToken(req);
+    if (previous) await deleteSession(db, previous);
+  };
+
   router.post('/auth/signup', limiter, async (req, res) => {
     const { email, password } = parseOrThrow(credentialsSchema, req.body);
+    if (await isCommonPassword(password)) {
+      throw new HttpError(
+        400,
+        'This password is one of the most commonly used, so it is easy to guess. Please choose another.',
+      );
+    }
     const user = await createUser(db, email, await hashPassword(password));
     if (!user) throw new HttpError(409, 'An account with this email already exists');
+    await endPreviousSession(req);
     const { token } = await createSession(db, user.id);
     setSessionCookie(res, token, opts.cookieSecure);
     res.status(201).json({ user });
@@ -78,6 +99,7 @@ export function authRouter(db: Database, opts: AuthRouterOptions): Router {
       ? await verifyPassword(user.passwordHash, password)
       : await verifyPassword(await dummyPasswordHash(), password).then(() => false);
     if (!user || !ok) throw new HttpError(401, 'Invalid email or password');
+    await endPreviousSession(req);
     const { token } = await createSession(db, user.id);
     setSessionCookie(res, token, opts.cookieSecure);
     res.json({ user: { id: user.id, email: user.email } });

@@ -157,7 +157,11 @@ flowchart LR
 
 ### 4. Privacy and security
 
-- **Own email/password auth.** Passwords are hashed with argon2. Sessions use a random token in an httpOnly, SameSite=Lax cookie, and only its SHA-256 is stored, so sign-out takes effect immediately.
+- **Own email/password auth.**
+  - Passwords are hashed with Argon2id at OWASP's recommended settings. It's OWASP's first choice: bcrypt is weaker against GPU cracking and ignores everything after 72 bytes.
+  - Sign-up refuses the 8,000+ most common passwords of 8 characters or more (from the NCSC's top-100k list), following NIST's advice to check against known passwords rather than demand symbols.
+  - Sessions use a random token in an httpOnly, SameSite=Lax cookie, and only its SHA-256 is stored, so sign-out takes effect immediately.
+  - A session expires after 7 days without use and 30 days after sign-in at most. Signing in again ends the browser's previous session.
 - **Tenant isolation.** Every query is scoped by the session's user id, never one from the request. Someone else's id gives **404, not 403**, so ids can't be probed. Tests cover documents, versions, files, chunks, conversations and retrieval.
 - **No content in logs.** A test runs a full sign-up, upload and chat flow and fails if a password, session token, document text, question or answer appears in the logs.
 - **Other protections:**

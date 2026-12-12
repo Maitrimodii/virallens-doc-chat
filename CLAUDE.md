@@ -42,6 +42,8 @@ These come from user requirements. Never break them to make something "work".
 ## Auth model
 
 - Sessions use a random 32-byte token in an httpOnly, SameSite=Lax `sid` cookie. Only `sha256(token)` is stored, in `sessions`, so logout and expiry take effect server-side straight away.
+- Passwords: Argon2id (`auth/password.ts`); don't switch to bcrypt (weaker, truncates at 72 bytes). Sign-up rejects common passwords (`auth/common-passwords.ts`, generated: regenerate rather than edit).
+- Session expiry: 7 days idle, 30 days absolute (`auth/sessions.ts`); `findSessionUser()` extends it at most hourly. Sign-in and sign-up end the session the request's cookie carried.
 - On protected routes, use `requireAuth(db)` and then `currentUser(req).id`. That is the only source of the acting user's id.
 - CSRF: SameSite=Lax, plus `sameOriginWrites`, which rejects state-changing requests whose `Origin` doesn't match.
 - Rate limits: per IP on sign-in and sign-up, and per account (failed attempts only) on sign-in.

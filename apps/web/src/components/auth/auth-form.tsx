@@ -104,7 +104,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         </div>
         {isSignup && (
           <span id={hintId} className="mt-1.5 block text-xs font-normal text-muted">
-            At least 8 characters.
+            At least 8 characters, and not a commonly used password.
           </span>
         )}
       </div>
