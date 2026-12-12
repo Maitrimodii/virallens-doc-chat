@@ -25,7 +25,11 @@ import {
  *   documents.current_version_id (see retrieval/retrieve.ts).
  */
 
-const EMBED_DIM = 768;
+/**
+ * Size of chunks.embedding. Changing it needs a migration AND re-embedding every chunk, so
+ * the EMBED_DIM setting is checked against it at boot (config/env.ts).
+ */
+export const EMBED_DIM = 768;
 
 const citext = customType<{ data: string }>({ dataType: () => 'citext' });
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
@@ -101,6 +105,12 @@ export const documentVersions = pgTable(
     status: versionStatus('status').notNull().default('queued'),
     error: text('error'),
     pageCount: integer('page_count'),
+    /**
+     * Embedding model that produced this version's chunk vectors. Vectors from different
+     * models aren't comparable, so vector search only uses versions embedded with the
+     * configured model (see retrieval/retrieve.ts).
+     */
+    embeddingModel: text('embedding_model'),
     summary: text('summary'),
     suggestedQuestions: jsonb('suggested_questions').$type<string[]>(),
     // --- ingestion job state: the version row IS the job (see ingest/worker.ts) ---

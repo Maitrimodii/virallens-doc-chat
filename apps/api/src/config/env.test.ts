@@ -52,4 +52,13 @@ describe('loadEnv', () => {
     );
     expect(loadEnv(base).COOKIE_SECURE).toBe(false);
   });
+
+  it('EMBED_DIM must match the embedding column; the keyword floor has a default', () => {
+    const base = { DATABASE_URL: 'postgres://x' };
+    expect(loadEnv(base)).toMatchObject({ EMBED_DIM: 768, RETRIEVAL_KEYWORD_MIN_SIMILARITY: 0.5 });
+    expect(() => loadEnv({ ...base, EMBED_DIM: '1536' })).toThrow(/EMBED_DIM: must be 768/);
+    expect(() => loadEnv({ ...base, RETRIEVAL_KEYWORD_MIN_SIMILARITY: '2' })).toThrow(
+      /RETRIEVAL_KEYWORD_MIN_SIMILARITY/,
+    );
+  });
 });

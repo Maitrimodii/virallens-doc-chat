@@ -58,7 +58,8 @@ These come from user requirements. Never break them to make something "work".
 
 ## Retrieval and answers (apps/api/src/retrieval, apps/api/src/chat)
 
-- `retrieve()` is hybrid: vector search (HNSW with iterative scan) plus OR-ed full-text search, merged with reciprocal rank fusion. A chunk qualifies if its similarity is at least `RETRIEVAL_MIN_SIMILARITY` or it matches a keyword.
+- `retrieve()` is hybrid: vector search (HNSW with iterative scan) plus OR-ed full-text search, merged with reciprocal rank fusion. A chunk qualifies if its similarity is at least `RETRIEVAL_MIN_SIMILARITY`, or it matches a keyword and its similarity is at least `RETRIEVAL_KEYWORD_MIN_SIMILARITY` (unknown similarity: the keyword decides).
+- Vectors are only compared within one embedding model: `document_versions.embedding_model` records it, and `retrieve()` takes `embeddingModel`. `EMBED_DIM` must equal the column size (768).
 - `answerQuestion()` returns `answered`, `abstained` or `failed`. **Never turn a model or embedder failure into "not found".** If nothing relevant is retrieved, abstain without calling the model.
 - Citations: every `[n]` must be a source that was sent, and every cited source needs a `quotes` entry that appears word for word in the text that source had in the prompt (`sourceBody()`, compared via `normaliseForMatch()`). An answer with invalid citations, unmatched quotes, or no citations is rejected and goes to the fallback model. Verified quotes are stored on the citation.
 - An unverifiable answer (`reason = 'unverifiable'`) comes with the top retrieved passages, stored as that failed message's `citations` with no quotes. They're shown as passages, never as an answer. Deleting a document removes its passages from failed messages and leaves the failure itself, rather than redacting it.

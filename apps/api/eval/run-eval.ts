@@ -34,6 +34,8 @@ import { INITIAL, PRICING_V2, type CorpusFile } from './corpus.js';
 
 const EVAL_DB = 'doc_chat_eval';
 const FLOORS = [0.55, 0.58, 0.6, 0.62, 0.64, 0.66, 0.68, 0.7];
+/** Floors for keyword-only matches, swept with the vector floor fixed at its current value. */
+const KEYWORD_FLOORS = [0, 0.4, 0.45, 0.5, 0.55, 0.6];
 /** Pause between questions, to stay inside free-tier requests-per-minute. */
 const GAP_MS = Number(process.env.EVAL_GAP_MS ?? 4000);
 
@@ -137,8 +139,10 @@ async function main() {
   const env = loadEnv();
   if (!env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set (see .env.example).');
   const floor = Number(arg('floor') ?? env.RETRIEVAL_MIN_SIMILARITY);
+  const keywordFloor = Number(arg('keyword-floor') ?? env.RETRIEVAL_KEYWORD_MIN_SIMILARITY);
   const config = {
     minSimilarity: floor,
+    keywordMinSimilarity: keywordFloor,
     topK: env.RETRIEVAL_TOP_K,
     maxOutputTokens: env.ANSWER_MAX_OUTPUT_TOKENS,
   };
@@ -218,6 +222,8 @@ async function main() {
     best: number | null;
     /** Per-floor: did the expected document make it into the sources? */
     retrievedAt: Map<number, boolean>;
+    /** Per keyword floor (vector floor at its current value): expected document found, sources sent. */
+    keywordAt: Map<number, { found: boolean; sent: number }>;
   }
   const rows: Row[] = [];
   let newVersionLive = false;
@@ -237,16 +243,32 @@ async function main() {
     // Retrieval scores for the floor sweep (follow-ups depend on the rewrite, so skipped).
     let best: number | null = null;
     const retrievedAt = new Map<number, boolean>();
+    const keywordAt = new Map<number, { found: boolean; sent: number }>();
     if (!c.previous) {
       const candidates = (
         await retrieve(db, {
           userId,
           queryText: c.question,
           queryEmbedding: await embedder.embedQuery(c.question),
+          embeddingModel: embedder.model,
           topK: 30,
           minSimilarity: 0,
+          keywordMinSimilarity: 0,
         })
       ).chunks;
+      const found = (qualifying: typeof candidates) =>
+        c.doc ? qualifying.some((x) => docKey.get(x.documentId) === c.doc) : qualifying.length > 0;
+      for (const kf of KEYWORD_FLOORS) {
+        const qualifying = candidates
+          .filter(
+            (x) =>
+              (x.similarity ?? 0) >= floor ||
+              (x.keywordMatch && (x.similarity === null || x.similarity >= kf)),
+          )
+          .sort((a, b) => b.score - a.score)
+          .slice(0, config.topK);
+        keywordAt.set(kf, { found: found(qualifying), sent: qualifying.length });
+      }
       best = Math.max(...candidates.map((x) => x.similarity ?? 0));
       for (const f of FLOORS) {
         const qualifying = candidates
@@ -290,7 +312,7 @@ async function main() {
       o = fromAnswer(r, Date.now() - started);
     }
     const verdict = grade(c, o, docKey);
-    rows.push({ c, o, verdict, best, retrievedAt });
+    rows.push({ c, o, verdict, best, retrievedAt, keywordAt });
     console.log(
       `${verdict === 'pass' ? '✓' : '✗'} ${c.id.padEnd(3)} ${verdict.padEnd(14)} ${o.kind.padEnd(9)} ${String(o.ms).padStart(5)}ms  ${c.question}`,
     );
@@ -313,7 +335,7 @@ async function main() {
   const lines: string[] = [];
   lines.push(`# Evaluation results`, '');
   lines.push(
-    `Run ${new Date().toISOString()} · models ${env.GEMINI_CHAT_MODEL} → ${env.GEMINI_FALLBACK_CHAT_MODEL} (thinking ${env.GEMINI_CHAT_THINKING}) · floor ${floor} · top-k ${config.topK} · ${rows.length} cases`,
+    `Run ${new Date().toISOString()} · models ${env.GEMINI_CHAT_MODEL} → ${env.GEMINI_FALLBACK_CHAT_MODEL} (thinking ${env.GEMINI_CHAT_THINKING}) · floor ${floor} · keyword floor ${keywordFloor} · top-k ${config.topK} · ${rows.length} cases`,
     '',
   );
   lines.push('| Metric | Result |', '| --- | --- |');
@@ -361,6 +383,27 @@ async function main() {
     const un = sweepable.filter((r) => r.c.expect === 'abstain');
     lines.push(
       `| ${f.toFixed(2)}${f === floor ? ' (current)' : ''} | ${pct(ans.filter((r) => r.retrievedAt.get(f)).length, ans.length)} | ${pct(un.filter((r) => !r.retrievedAt.get(f)).length, un.length)} |`,
+    );
+  }
+  lines.push('');
+
+  lines.push(
+    '## Keyword-only floor',
+    '',
+    `Retrieval-only replay, vector floor ${floor}. A chunk found only by keyword is used if its similarity reaches this floor. "Sources sent" = average chunks a question sends to the model (top-k ${config.topK}).`,
+    '',
+    '| Keyword floor | Answerable: source found | Unanswerable: stopped before the model | Sources sent (answerable / unanswerable) |',
+    '| --- | --- | --- | --- |',
+  );
+  for (const kf of KEYWORD_FLOORS) {
+    const ans = sweepable.filter((r) => r.c.expect !== 'abstain' && r.c.doc);
+    const un = sweepable.filter((r) => r.c.expect === 'abstain');
+    const avg = (rs: Row[]) =>
+      rs.length
+        ? (rs.reduce((n, r) => n + (r.keywordAt.get(kf)?.sent ?? 0), 0) / rs.length).toFixed(1)
+        : '–';
+    lines.push(
+      `| ${kf.toFixed(2)}${kf === keywordFloor ? ' (current)' : ''} | ${pct(ans.filter((r) => r.keywordAt.get(kf)?.found).length, ans.length)} | ${pct(un.filter((r) => !r.keywordAt.get(kf)?.found).length, un.length)} | ${avg(ans)} / ${avg(un)} |`,
     );
   }
   lines.push('');

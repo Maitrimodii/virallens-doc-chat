@@ -25,7 +25,10 @@ export function tokenize(text: string): string[] {
 export class FakeEmbedder implements Embedder {
   calls = 0;
 
-  constructor(readonly dimensions = 768) {}
+  constructor(
+    readonly dimensions = 768,
+    readonly model: string = 'fake-bag-of-words',
+  ) {}
 
   vector(text: string): number[] {
     const v = new Array<number>(this.dimensions).fill(0);

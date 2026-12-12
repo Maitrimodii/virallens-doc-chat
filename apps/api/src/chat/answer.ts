@@ -55,7 +55,13 @@ export interface AnswerDeps {
   llm: ChatModel;
   /** Repeat questions reuse their embedding. Optional: without it every question is embedded. */
   queryCache?: QueryEmbeddingCache;
-  config: { minSimilarity: number; topK: number; maxOutputTokens: number };
+  config: {
+    minSimilarity: number;
+    /** Floor for keyword-only matches (retrieve.ts). Default 0. */
+    keywordMinSimilarity?: number;
+    topK: number;
+    maxOutputTokens: number;
+  };
 }
 
 export interface AnswerInput {
@@ -362,9 +368,11 @@ export async function answerQuestion(deps: AnswerDeps, input: AnswerInput): Prom
     userId: input.userId,
     queryText: input.question,
     queryEmbedding,
+    embeddingModel: deps.embedder.model,
     documentIds: input.documentIds,
     topK: deps.config.topK,
     minSimilarity: deps.config.minSimilarity,
+    keywordMinSimilarity: deps.config.keywordMinSimilarity,
   });
   logger.info(
     {

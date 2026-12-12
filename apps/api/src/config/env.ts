@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EMBED_DIM } from '../db/schema.js';
 
 /**
  * All configuration comes from the environment and is validated once at boot.
@@ -50,9 +51,22 @@ const envSchema = z.object({
   ANSWER_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(256).default(2048),
   /** Best vector similarity below this (and no keyword hit) means "nothing relevant": abstain without calling the model. */
   RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.62),
+  /**
+   * Floor for chunks found only by keyword. Lower than RETRIEVAL_MIN_SIMILARITY, so exact codes
+   * and numbers still qualify, but a chunk sharing one common word with an unrelated question doesn't.
+   */
+  RETRIEVAL_KEYWORD_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.5),
   RETRIEVAL_TOP_K: z.coerce.number().int().min(1).max(20).default(8),
   GEMINI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
-  EMBED_DIM: z.coerce.number().int().positive().default(768),
+  /** Must equal the chunks.embedding column size: a different value would fail every insert and search. */
+  EMBED_DIM: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(EMBED_DIM)
+    .refine((v) => v === EMBED_DIM, {
+      message: `must be ${EMBED_DIM}, the size of the chunks.embedding column. Changing it needs a schema migration and re-embedding every document.`,
+    }),
   /** Gemini free tier limits embedding tokens per minute; the embedder throttles itself to this. */
   EMBED_TOKENS_PER_MINUTE: z.coerce.number().int().positive().default(25_000),
   /** Optional. Caches query embeddings so a repeated question isn't embedded again. */

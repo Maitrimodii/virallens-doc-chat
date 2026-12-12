@@ -10,6 +10,7 @@ import { createAi } from './ai/index.js';
 import { logger } from './logger.js';
 import { QueryEmbeddingCache } from './ai/query-cache.js';
 import { createRedisStore } from './ai/redis-store.js';
+import { checkEmbeddingModel } from './retrieval/embedding-model-check.js';
 
 const env = loadEnv();
 const pool = createPool(env.DATABASE_URL);
@@ -20,6 +21,7 @@ logger.info('database migrations applied');
 
 const storage = createStorage(env);
 const { embedder, chat } = createAi(env);
+await checkEmbeddingModel(db, embedder.model);
 const redis = env.REDIS_URL ? createRedisStore(env.REDIS_URL) : null;
 const queryCache = redis
   ? new QueryEmbeddingCache(redis, {
@@ -52,6 +54,7 @@ const app = createApp({
     chatRateLimit: env.CHAT_RATE_LIMIT,
     uploadRateLimit: env.UPLOAD_RATE_LIMIT,
     minSimilarity: env.RETRIEVAL_MIN_SIMILARITY,
+    keywordMinSimilarity: env.RETRIEVAL_KEYWORD_MIN_SIMILARITY,
     topK: env.RETRIEVAL_TOP_K,
     maxOutputTokens: env.ANSWER_MAX_OUTPUT_TOKENS,
     trustProxyHops: env.API_TRUST_PROXY_HOPS,

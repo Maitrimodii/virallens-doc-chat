@@ -33,6 +33,8 @@ export interface AppDeps {
     chatRateLimit: number;
     uploadRateLimit: number;
     minSimilarity: number;
+    /** Floor for keyword-only matches; see retrieve.ts. Default 0. */
+    keywordMinSimilarity?: number;
     topK: number;
     maxOutputTokens: number;
     /** Trusted proxy hops for X-Forwarded-For. Default 1 (the Next.js server). */

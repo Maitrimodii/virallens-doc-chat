@@ -103,13 +103,16 @@ export async function ingestVersion(deps: PipelineDeps, lease: Lease): Promise<b
     status: 'embedding',
     progress: 15,
     pageCount: parsed.pageCount,
+    embeddingModel: deps.embedder.model,
   });
 
   // Each batch is stored as soon as it's embedded, so a retry (after a rate limit or a
   // network error) only embeds what's missing instead of the whole document again. A version
   // isn't searchable until activated, so partial chunks are never seen. Chunking is
-  // deterministic: a stored chunk is reused if it's the same chunk (ord, section, content).
-  const kept = await keepStoredChunks(db, lease, version.documentId, chunks);
+  // deterministic: a stored chunk is reused if it's the same chunk (ord, section, content),
+  // and only if an earlier attempt embedded it with the same model.
+  const sameModel = version.embeddingModel === deps.embedder.model;
+  const kept = await keepStoredChunks(db, lease, version.documentId, sameModel ? chunks : []);
   const missing = chunks.filter((c) => !kept.has(c.ord));
   for (let i = 0; i < missing.length; i += EMBED_BATCH) {
     const batch = missing.slice(i, i + EMBED_BATCH);

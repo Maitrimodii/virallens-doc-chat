@@ -15,7 +15,12 @@ export function createAi(env: Env): { embedder: Embedder; chat: ChatModel } {
       throw new AiConfigError('GEMINI_API_KEY is not set');
     };
     return {
-      embedder: { dimensions: env.EMBED_DIM, embedDocuments: missing, embedQuery: missing },
+      embedder: {
+        model: env.GEMINI_EMBED_MODEL,
+        dimensions: env.EMBED_DIM,
+        embedDocuments: missing,
+        embedQuery: missing,
+      },
       chat: {
         generateJson: async () => {
           throw new GenerationError('config', 'GEMINI_API_KEY is not set');

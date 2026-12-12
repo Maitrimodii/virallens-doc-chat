@@ -63,7 +63,11 @@ Verified on 2026-12-10 against Google's live documentation (now hosted at aistud
 | related but not covered ("pension", "work from home") | 0.58–0.59       |
 | off-topic                                             | 0.49–0.51       |
 
-The floor sits above the "related" band. Those questions are answered by the model refusing anyway, so the floor mainly saves a call. Keyword matches skip the floor, so exact codes and numbers are never filtered out. To be re-checked with the evaluation set.
+The floor sits above the "related" band. Those questions are answered by the model refusing anyway, so the floor mainly saves a call. To be re-checked with the evaluation set.
+
+**Keyword-only floor (`RETRIEVAL_KEYWORD_MIN_SIMILARITY`, 0.5).** Keyword search ORs every term, so any chunk sharing one word with the question used to qualify, whatever its similarity. The vector floor then did almost nothing: in the evaluation, moving it from 0.55 to 0.70 changed nothing. Keyword-only chunks also tied in rank with the best vector hit, taking top-k places. Now a chunk found only by keyword must reach a lower floor of its own. Exact codes and numbers still get through, since a chunk containing the exact term is rarely below 0.5, but a chunk sharing only "policy" with an unrelated question doesn't. When similarity is unknown (the query couldn't be embedded, or the chunk came from another embedding model), the keyword decides alone, as before. The evaluation sweeps this floor too ("Keyword-only floor" in `eval/results/latest.md`). On our corpus, 0.55 would stop twice as many unanswerable questions before the model, but at 0.60 one answerable question already loses its source, so 0.5 keeps a margin.
+
+**Embedding model per version.** `document_versions.embedding_model` records the model that produced a version's vectors, and vector search only compares vectors from the configured `GEMINI_EMBED_MODEL`. Changing the model used to mix two vector spaces silently. Now older documents are found by keyword until re-uploaded, and the API logs how many there are at startup. A retried ingestion only reuses stored chunks from the same model. `EMBED_DIM` must equal the column size (768) or the API refuses to start: any other value used to fail every insert and every search.
 
 ## Validation
 

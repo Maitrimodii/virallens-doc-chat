@@ -261,6 +261,29 @@ describe('ingestion', () => {
     expect(new Set(embedded).size).toBe(120);
   });
 
+  it('records the embedding model, and a retry under another model re-embeds everything', async () => {
+    const { embedder: first } = flakyEmbedder((call) => call === 2);
+    const { agent } = await signUp(ctx.app, 'remodel@example.com');
+    const doc = await uploadDoc(agent, sections(120), 'rules.md');
+    const id = doc.latestVersion.id;
+    await setup({}, first).worker.runOnce();
+    expect(await version(id)).toMatchObject({ status: 'queued', embeddingModel: first.model });
+    expect(await chunkCount(id)).toBe(50);
+
+    // The model was changed between attempts: the 50 stored vectors are from the old one.
+    const second = new FakeEmbedder(768, 'new-model');
+    const embedded: string[] = [];
+    const original = second.embedDocuments.bind(second);
+    second.embedDocuments = async (texts, onBatch) => {
+      embedded.push(...texts);
+      return original(texts, onBatch);
+    };
+    await setup({}, second).worker.runOnce();
+    expect(await version(id)).toMatchObject({ status: 'ready', embeddingModel: 'new-model' });
+    expect(embedded).toHaveLength(120);
+    expect(await chunkCount(id)).toBe(120);
+  });
+
   it('a version that finally fails keeps none of its chunks', async () => {
     const { embedder } = flakyEmbedder((call) => call % 2 === 0); // every 2nd batch fails
     const { worker } = setup({ maxAttempts: 2 }, embedder);

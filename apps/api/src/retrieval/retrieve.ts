@@ -10,8 +10,12 @@ import type { Database } from '../db/client.js';
  *
  * Hybrid search: vector similarity finds paraphrases; full-text search finds exact
  * terms, names and numbers (common in tables). Results are merged with reciprocal rank
- * fusion. A candidate must clear the similarity floor OR match keywords to be used.
- * Without a query embedding (the embedder is down), only keyword search runs.
+ * fusion. A candidate must clear the similarity floor, OR match keywords and clear the
+ * (lower) keyword floor: a shared common word alone ("policy", "days") isn't relevance.
+ * Without a query embedding (the embedder is down), only keyword search runs, unfloored.
+ *
+ * Vectors are only compared within one embedding model: a version embedded by another
+ * model (document_versions.embedding_model) is found by keyword only.
  */
 
 export interface RetrievedChunk {
@@ -42,10 +46,17 @@ export interface RetrieveInput {
   queryText: string;
   /** Null when the query couldn't be embedded: keyword search only. */
   queryEmbedding: number[] | null;
+  /** The model that made queryEmbedding; only chunks embedded by the same model are compared. */
+  embeddingModel: string;
   /** Restrict to these documents; undefined = all of the user's documents. */
   documentIds?: string[];
   topK: number;
   minSimilarity: number;
+  /**
+   * Floor for chunks found only by keyword, checked when their similarity is known. Default 0:
+   * any keyword match qualifies.
+   */
+  keywordMinSimilarity?: number;
   candidates?: number;
 }
 
@@ -58,6 +69,12 @@ export async function retrieve(db: Database, input: RetrieveInput): Promise<Retr
     ? sql`AND d.id = ANY(${`{${input.documentIds.join(',')}}`}::uuid[])`
     : sql``;
   const owned = sql`c.user_id = ${input.userId} AND d.user_id = ${input.userId} ${scope}`;
+  const keywordFloor = input.keywordMinSimilarity ?? 0;
+  // Similarity only where it means something: the chunk was embedded by the query's model.
+  const simExpr = vector
+    ? sql`CASE WHEN v.embedding_model = ${input.embeddingModel} AND c.embedding IS NOT NULL
+            THEN 1 - (c.embedding <=> ${vector}::vector) END`
+    : sql`NULL::float8`;
 
   return db.transaction(async (tx) => {
     // Filtered HNSW search: keep scanning until enough rows pass the user/version filter.
@@ -74,8 +91,11 @@ export async function retrieve(db: Database, input: RetrieveInput): Promise<Retr
       ? await tx.execute<{ id: string; sim: number }>(sql`
           WITH v AS MATERIALIZED (
             SELECT c.id, c.embedding <=> ${vector}::vector AS dist
-            FROM chunks c JOIN documents d ON d.current_version_id = c.version_id
+            FROM chunks c
+            JOIN documents d ON d.current_version_id = c.version_id
+            JOIN document_versions v ON v.id = c.version_id
             WHERE ${owned} AND c.embedding IS NOT NULL
+              AND v.embedding_model = ${input.embeddingModel}
             ORDER BY c.embedding <=> ${vector}::vector
             LIMIT ${limit}
           )
@@ -83,26 +103,33 @@ export async function retrieve(db: Database, input: RetrieveInput): Promise<Retr
       : { rows: [] as { id: string; sim: number }[] };
 
     // Any-term match (OR), ranked by cover density; stopwords are dropped by plainto_tsquery.
-    const byKeyword = await tx.execute<{ id: string }>(sql`
+    const byKeyword = await tx.execute<{ id: string; sim: number | null }>(sql`
       WITH query AS (
         SELECT replace(plainto_tsquery('english', ${input.queryText})::text, '&', '|')::tsquery AS q
       )
-      SELECT c.id
-      FROM query, chunks c JOIN documents d ON d.current_version_id = c.version_id
+      SELECT c.id, ${simExpr} AS sim
+      FROM query, chunks c
+      JOIN documents d ON d.current_version_id = c.version_id
+      JOIN document_versions v ON v.id = c.version_id
       WHERE ${owned} AND numnode(query.q) > 0 AND c.tsv @@ query.q
       ORDER BY ts_rank_cd(c.tsv, query.q) DESC
       LIMIT ${limit}`);
 
-    const similarity = new Map(byVector.rows.map((r) => [r.id, Number(r.sim)]));
+    const similarity = new Map<string, number>();
+    for (const r of [...byKeyword.rows, ...byVector.rows])
+      if (r.sim !== null) similarity.set(r.id, Number(r.sim));
     const keyword = new Set(byKeyword.rows.map((r) => r.id));
     const scores = new Map<string, number>();
     byVector.rows.forEach((r, rank) => {
       if (Number(r.sim) >= input.minSimilarity)
         scores.set(r.id, (scores.get(r.id) ?? 0) + 1 / (RRF_K + rank + 1));
     });
-    byKeyword.rows.forEach((r, rank) =>
-      scores.set(r.id, (scores.get(r.id) ?? 0) + 1 / (RRF_K + rank + 1)),
-    );
+    byKeyword.rows.forEach((r, rank) => {
+      // Unknown similarity (no query vector, or another model's vectors): the keyword decides.
+      const sim = similarity.get(r.id);
+      if (sim === undefined || sim >= keywordFloor)
+        scores.set(r.id, (scores.get(r.id) ?? 0) + 1 / (RRF_K + rank + 1));
+    });
 
     const top = [...scores.entries()].sort((a, b) => b[1] - a[1]).slice(0, input.topK);
     const bestSimilarity = byVector.rows.length ? Number(byVector.rows[0]!.sim) : null;

@@ -74,11 +74,13 @@ async function withRetry<T>(what: string, policy: RetryPolicy, fn: () => Promise
 }
 
 export class GeminiEmbedder implements Embedder {
+  readonly model: string;
   readonly dimensions: number;
   private readonly ai: GoogleGenAI;
   private readonly budget: TokenBudget;
 
   constructor(private readonly opts: GeminiEmbedderOptions) {
+    this.model = opts.embedModel;
     this.dimensions = opts.dimensions;
     this.ai = new GoogleGenAI({ apiKey: opts.apiKey });
     this.budget = new TokenBudget(opts.embedTokensPerMinute);

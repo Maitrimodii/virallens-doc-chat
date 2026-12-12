@@ -3,6 +3,8 @@ import type { z } from 'zod';
 /** Provider-neutral AI interfaces. Gemini implements them in production, fakes in tests. */
 
 export interface Embedder {
+  /** Identifies the vector space: vectors from different models are never compared. */
+  readonly model: string;
   readonly dimensions: number;
   /** Embeds passages for storage. Returned vectors are L2-normalised. */
   embedDocuments(texts: string[], onBatch?: () => Promise<void>): Promise<number[][]>;
